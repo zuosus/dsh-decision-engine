@@ -30,6 +30,11 @@ shell 的共享模块表，**加载不了本包的其它源文件**——所以�
 
 因此改样式**不要**改分片里的那一大段 CSS，改 `client.config.css`。
 
+同理，**行的容器与「整块禁用」这种跨行的结构**住在 `client.config-controls.js`：
+`configRow`（一行）与 `localConfigBlock` / `lockConfigControls`（一组行，DEC-103
+用它在免费模型生效时把本地配置整块锁上）。它是渲染边界上的唯一入口，新增控件
+自动被 `.de-cfg__local` 的锁定覆盖，不必回分片里逐个写 `disabled`。
+
 ## 分片约定
 
 - 文件名 `NN-<职责>.js`，两位数字前缀决定拼接顺序，必须唯一且连续可比
