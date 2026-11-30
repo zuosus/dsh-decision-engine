@@ -48,6 +48,7 @@ test("内置预设齐备", () => {
   assert.deepEqual(
     [...PROVIDER_IDS],
     [
+      "impossibl",
       "systemone",
       "siliconflow",
       "siliconflow-intl",
@@ -218,6 +219,7 @@ test("providerCatalog 覆盖全部 provider 且带展示信息", () => {
   // 「keyStorage=config 却显示 TYPESAFE_API_KEY」误解的来源。
   const fields = catalog.map((item) => item.keyField);
   assert.deepEqual(fields, [
+    "impossiblApiKey",
     "systemoneApiKey",
     "siliconflowApiKey",
     "siliconflowIntlApiKey",
@@ -235,6 +237,7 @@ test("providerCatalog 覆盖全部 provider 且带展示信息", () => {
   // 模型字段同理：写回配置靠它定位「哪一格」，撞名就是串台。
   const modelFields = catalog.map((item) => item.modelField);
   assert.deepEqual(modelFields, [
+    "impossiblModel",
     "systemoneModel",
     "siliconflowModel",
     "siliconflowIntlModel",
