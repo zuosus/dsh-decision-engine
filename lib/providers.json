@@ -1,5 +1,25 @@
 [
   {
+    "id": "impossibl",
+    "label": "Impossibl",
+    "labelEn": "Impossibl",
+    "baseUrl": "https://api.impossibl.com/v1",
+    "endpointStyle": "systemone",
+    "apiKeyEnv": "IMPOSSIBL_API_KEY",
+    "legacyApiKeyEnvs": [],
+    "keyField": "impossiblApiKey",
+    "requiresModel": true,
+    "defaultModel": "convaiinnovations/laya-multilingual",
+    "modelField": "impossiblModel",
+    "keyEnvField": "impossiblApiKeyEnv",
+    "models": [
+      "convaiinnovations/laya-multilingual",
+      "convaiinnovations/laya"
+    ],
+    "hint": "Impossibl 的 System One 端点（POST /v1/systemone）；可用模型 convaiinnovations/laya-multilingual / convaiinnovations/laya，默认 convaiinnovations/laya-multilingual，只填一个 API key 即可使用",
+    "hintEn": "Impossibl System One endpoint (POST /v1/systemone); models convaiinnovations/laya-multilingual / convaiinnovations/laya, default convaiinnovations/laya-multilingual — just add an API key"
+  },
+  {
     "id": "systemone",
     "label": "System One",
     "labelEn": "System One",
@@ -45,7 +65,7 @@
   {
     "id": "siliconflow-intl",
     "label": "Silicon Flow",
-    "labelEn": "Silicon Flow",
+    "labelEn": "Silicon Flow International",
     "baseUrl": "https://api.siliconflow.com/v1",
     "endpointStyle": "systemone",
     "apiKeyEnv": "SILICONFLOW_INTL_API_KEY",
