@@ -17,6 +17,14 @@
   line-height: 1.6;
   padding: var(--de-space-3) !important;
 }
+/* Embedded in a host surface that already scrolls and already pads (the DSH
+ * Settings panel's content column, the plugin page's config section). The
+ * container must stop doing both: a second scrollbar inside a scrolling column
+ * is never reachable, and a second 24px inset doubles the host's. The class is
+ * set from the page when the slot hands it a close action; direct renders
+ * keep the self-scrolling form. (No backticks or dollar signs anywhere in this
+ * file: the build embeds it into a JS template string.) */
+.de-settings.de-settings--embedded { padding: 0 !important; }
 .de-settings *, .de-settings *::before, .de-settings *::after { box-sizing: border-box; }
 /* Flex/grid children ignore UA [hidden]; keep it effective inside this scope. */
 .de-settings [hidden] { display: none !important; }

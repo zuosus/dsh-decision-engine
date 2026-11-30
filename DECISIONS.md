@@ -1,6 +1,35 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-105 配置入口从插件详情页搬到 DSH 设置：注册 `settings.section`（2026-12-01）
+
+**背景**：用户原话——「将插件的设置从插件配置页面搬到 DSH 设置里，为他创建一个单独的 setting item」。此前配置页注册在 `plugins.bundle.config`（key = 包名），入口只在插件详情页：用户得先点 Sidebar 的 Plugins、在列表里找到 Decision Engine、再点进去，才看得见这张表。而设置（`sidebar.settings` 打开的面板）是所有人都会去翻的地方，本插件的九项开关本来就更像「设置」而不是「插件信息」。
+
+**决定**：
+
+1. **改注册 `settings.section`，id = `decision-engine`**（包名去掉 `dsh-` 前缀，与 `notify-sounds` / `file-finder` / `oauth-mcp` 同一套命名）。`order: 19`——落在「文件查找」(18) 与「Agent 预设」(20) 之间，和这两项一样是「一页功能开关」。
+2. **同时注册 `settings.section.icon`，id 必须一致**。契约里「id 与目标 section 不一致的图标永不渲染」，所以两处写同一个 `SECTION_ID` 常量，而不是各抄一遍字面量。图标是 16 单位、1.3px 描边、只写 `currentColor`：深浅主题与选中态全交给宿主的导航样式，写死颜色会在另一套主题下变脏。
+3. **不再注册 `plugins.bundle.config`**。留着它等于同一张表挂在两处，改一处另一处看着没变。
+4. **插件详情页的入口没有丢**：`bundleSections`（ui-plugin-manager）的规则是「本包既没有 `plugins.bundle.config`、也没有 `plugins.row.config` 时，包详情页用 `settings.section.view` 渲染本包注册的那一节」。所以是一次注册、两处可见——设置面板的导航里有，插件页上也有。真机两种路径都验过（见下）。
+5. **嵌入宿主的页面不再自建滚动容器**：根容器原来是 `height: 100%` + `overflowY: auto` + 24px 内边距。设置面板的正文列（`.options`）本身就是 `overflow-y: auto` 且自带 24px 侧边距，搬进来就变成「列里套一个滚动条」（外层永远滚不动、内层被压成一小条）加「48px 悬空」。判定信号用槽位契约本身：`settings.section` 的 owner props 只给一样东西 `close`，给了就说明在宿主表面里渲染。
+
+**为什么**：
+
+- **为什么用 `close` 判「被嵌进宿主」而不是探测 DOM**：`close` 是宿主明说的契约，DOM 探测会随宿主的 class 名一起漂（class 名是 CSS Modules 的哈希，`_77Pn0W_options` 这种根本没法当锚点）。
+- **为什么内边距要落到 class 而不是只改内联样式**：`client.config.css` 里的 `.de-settings { padding: … !important }` 优先级高于内联样式，光改 `S.wrap` 盖不住它。所以「嵌入」这件事同时体现在内联样式（不滚、不留边）和 `de-settings--embedded` 这个 class（压掉 `!important`）上。
+- **为什么 `label` 用 thunk**：宿主每次投影都重新读它，切语言不必重新注册。词表里本来就有「决策引擎 → Decision engine」，直接 `t("决策引擎")` 即可。
+
+**红→绿**：新增 `test/settings-section.test.js` 5 条——`settings.section` 只注册一次且 id/label 正确、`settings.section.icon` 同 id、`plugins.bundle.config` 归零、注册的组件就是配置页（渲染出五个一级 tab）、嵌入时不再自建滚动且无宿主时保持原样。实现前 5 条全红（`settings.section 应当只注册一次，实际 0 次` / `留着 plugins.bundle.config … 1 !== 0`），实现后全绿；全套 **1143/1143**，`build-client --check` 与 `verify-wiring` 全绿。
+
+**踩到的坑**：
+
+1. **CSS 里不能出现反引号或 `$`**：注释里写 `` `close` `` 让 `scripts/client-bundle.mjs` 直接抛「含反引号或 $，无法安全嵌入模板字符串」。DEC-103 已经踩过一次同样的坑，这次又在注释里踩到——注释里描述标识符不要用 markdown 反引号。
+2. **`!important` 会盖掉内联样式**：只把 `S.wrap` 换成不滚的版本，内边距仍然被样式源里的 `padding: var(--de-space-3) !important` 顶着。结构性的「嵌入/独立」两种形态必须同时改样式源，不能只改内联。
+
+**验证（Playwright，真实 Web GUI）**：临时 `DSH_HOME` 起一份同配置的 web profile（不碰用户正在用的实例），设置面板导航里出现「Decision engine」并带自己的分叉图标，点开即渲染出五个一级 tab 与全部配置行；插件详情页滚到底、点进组件行，配置表同样在。全程无 pageerror / console error。
+
+**改动文件**：`lib/client-src/41-plugin-registration.js`（注册改槽位 + `DecisionEngineNavIcon`）、`lib/client-src/39-config-page-render.js`（嵌入判定与根节点 class）、`lib/client-src/10-styles-shell-and-controls.js`（`S.wrapEmbedded`）、`lib/client.config.css`（`.de-settings--embedded`）、`lib/client.js`（构建产物）、`test/settings-section.test.js`（新增）、`DECISIONS.md`。
+
 ## DEC-103 免费模型生效时，本地手动配置整块锁上（2026-12-01）
 
 **背景**：用户原话——「如果选择了使用免费模型，那下面的非免费模型的部分就全部都要 gray out，不能交互。这样可以避免造成误解：到底是在用免费模型还是在用用户配置的模型。」此前「使用免费模型」开着且下发值生效时，下半页的 provider / 模型 / API Key / 密钥保存位置 / 自定义 provider 编辑区 / 测试端点**照样可点、照样能落盘**，但那些值一个都不进请求。页面上同时存在两套「看起来生效」的配置，用户只能靠回忆判断此刻烧的是谁的钱。
