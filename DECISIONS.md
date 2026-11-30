@@ -1,6 +1,26 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-106 provider 按钮按 key 状态分三色：中性 / accent 浅色调 / 实心高亮（2026-12-01）
+
+**背景**：用户原话——「provider tile 设置三种颜色：1. no key est, normal color 2. key set, but not chosen/active, a bit different color 3. chosen, highlight color」。此前 picker 只有两档视觉：默认线框与选中反色；「配了 key 但没选中」只在按钮里多一行「已配置Key」小字，要比较哪几家已经可用，得逐个读小字。
+
+**决定**：
+
+1. **第二档是一层 accent 浅色调**：`color-mix(in srgb, var(--de-accent) 12%, transparent)` 作底色，边框 `color-mix(in srgb, var(--de-accent) 45%, var(--de-border))`。第一档保持原中性线框（透明底 + `--de-border`），第三档保持实心 `var(--de-accent)` 反色——用户说的 normal / a bit different / highlight 正好是这三档。
+2. **状态挂在 DOM 上，不靠样式探测**：按钮新增 `data-key-configured="true|false"`，取值来自服务端算好的 `view.keyStatus[id].configured`（与「已配置Key」小字、删除 key 行同一份判断）。CSS 用 `[data-key-configured="true"]:not([aria-pressed="true"])` 命中第二档——`:not` 让「选中 + 已配 key」自然归到第三档，不必把三档写成互斥分支。
+3. **用 color-mix 而不是写死一个浅蓝**：宿主 accent 浅色是 #4176e6、深色是 #7aaaff，写死的 tint 在另一套主题下会发脏；混色跟着主题走，也不新增宿主 token。
+4. **hover 单独加深到 20%**：第二档的静止底色已比 hover 底（`--de-surface`）重，若 hover 不做区分，指针扫上去就没有反馈。
+
+**为什么**：
+
+- **为什么第二档必须比第一档重、比第三档轻**：中间档的语义是「可用，但不是当前在用的那家」——它不能抢走选中态的注意力，又必须一眼和未配置区分开。实测（真实宿主 token，Playwright 合成）：浅色第二档 #e8effc（与页面底色 ΔE 9）、深色 #1c2331（ΔE 12），选中档 ΔE 79–81，顺序正确。
+- **为什么保留「已配置Key」小字**：颜色只加速扫视，说不出「配了 key」这件事；小字是可读的确定信息，两者不替代。
+
+**验证**：`test/config-design.test.js` 新增一条（DOM 属性 + 三条 CSS 断言）。先红后绿：实现前失败于「配了 key 的按钮要带 data-key-configured」，实现后通过。全套 **1144/1144**，`build-client --check` 与 `verify-wiring` 全绿。另用 Playwright 以宿主真实 token 合成网格，量得文字对比度：第一档 15.9（浅）/16.3（深）、第二档 13.7/13.5、第三档 3.8/5.2（第三档是既有配色，本次未改）。
+
+**改动文件**：`lib/client-src/33-config-page-actions.js`（`data-key-configured`）、`lib/client.config.css`（两档新规则）、`lib/client-src/35-config-page-connection-items.js`（行注释）、`lib/client.js`（构建产物）、`test/config-design.test.js`。
+
 ## DEC-105 配置入口从插件详情页搬到 DSH 设置：注册 `settings.section`（2026-12-01）
 
 **背景**：用户原话——「将插件的设置从插件配置页面搬到 DSH 设置里，为他创建一个单独的 setting item」。此前配置页注册在 `plugins.bundle.config`（key = 包名），入口只在插件详情页：用户得先点 Sidebar 的 Plugins、在列表里找到 Decision Engine、再点进去，才看得见这张表。而设置（`sidebar.settings` 打开的面板）是所有人都会去翻的地方，本插件的九项开关本来就更像「设置」而不是「插件信息」。

@@ -172,6 +172,21 @@
   color: var(--dsw-alias-state-business-contrast, var(--de-surface, Canvas)) !important;
   border-color: var(--de-accent) !important;
 }
+/* Provider tiles carry key state as a third visual tier (DEC-106): no key =
+ * neutral wireframe (the default above), key configured but not selected =
+ * accent wash, selected = filled accent. Without the middle tier the picker
+ * only says "selected or not", so users can't see which providers are already
+ * usable before clicking through them one by one. The wash is a color-mix so
+ * it follows the host accent in both light and dark instead of hard-coding a
+ * tint that would look dirty in the other theme. */
+.de-settings .de-cfg__provider-grid button[data-key-configured="true"]:not([aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--de-accent) 12%, transparent) !important;
+  border-color: color-mix(in srgb, var(--de-accent) 45%, var(--de-border)) !important;
+}
+.de-settings .de-cfg__provider-grid button[data-key-configured="true"]:not([aria-pressed="true"]):hover {
+  background: color-mix(in srgb, var(--de-accent) 20%, transparent) !important;
+  border-color: color-mix(in srgb, var(--de-accent) 70%, var(--de-border)) !important;
+}
 /* The "已配置Key" badge is a second line inside the button, so it gets its own
  * smaller size and breathing room instead of running into the provider name. */
 .de-settings .de-cfg__provider-grid-key {

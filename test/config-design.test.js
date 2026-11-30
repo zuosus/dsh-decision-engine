@@ -241,6 +241,28 @@ test("provider 已在别处配好 key 的按钮右侧显示小字「已配置Key
   assert.ok(systemone && !text(systemone).includes("已配置Key"), "unconfigured provider button must not show the badge");
 });
 
+test("provider 按钮按 key 状态分三色：未配 key / 配了未选中 / 选中（DEC-106）", async () => {
+  const root = await render({ 0: { ...status, keyStatus: { ...status.keyStatus, siliconflow: { configured: true } } } });
+  const grid = nodes(root, (node) => hasClass(node, "de-cfg__provider-grid"))[0];
+  const buttons = nodes(grid, (node) => node.type === "button" && Object.hasOwn(node.props, "aria-pressed"));
+  const configured = buttons.find((button) => text(button).includes("硅基流动"));
+  const unconfigured = buttons.find((button) => text(button).includes("System One"));
+  assert.ok(configured && unconfigured, "fixture must render both a configured and an unconfigured provider");
+  // 状态必须落到 DOM 上：只靠「已配置Key」小字，配色无法和选中态拉开。
+  assert.equal(configured.props["data-key-configured"], "true", "配了 key 的按钮要带 data-key-configured");
+  assert.notEqual(unconfigured.props["data-key-configured"], "true", "没配 key 的按钮不能带 data-key-configured");
+
+  // 三档配色：中性（未配 key）→ accent 浅色调（配了但没选中）→ 实心 accent（选中）。
+  assert.match(css, /\.de-cfg__provider-grid button,[^{}]*\{[^}]*background:\s*transparent/,
+    "未配 key 的按钮保持中性底色");
+  assert.match(css, /button\[data-key-configured="true"\]:not\(\[aria-pressed="true"\]\)[^{}]*\{[^}]*background:[^;]*color-mix\(in srgb, var\(--de-accent\)/,
+    "配了 key 但没选中的按钮要用 accent 的浅色调");
+  assert.match(css, /button\[data-key-configured="true"\]:not\(\[aria-pressed="true"\]\)[^{}]*\{[^}]*border-color:[^;]*color-mix\(in srgb, var\(--de-accent\)/,
+    "配了 key 但没选中的按钮边框也要带 accent");
+  assert.match(css, /button\[aria-pressed="true"\][^{}]*\{[^}]*background:\s*var\(--de-accent\)\s*!important/,
+    "选中按钮保持实心 accent 高亮（最强的一档）");
+});
+
 test("模型 picker 改成标题与说明之间的 grid 按钮，含自动项与候选项", async () => {
   const root = await render({ 9: [{ id: "Kev-4B" }, { id: "SemIf" }], 10: "ok" });
   const row = nodes(root, (node) => hasClass(node, "de-cfg__row") && node.props["data-field"] === "model")[0];
