@@ -613,8 +613,10 @@ test("数据目录用新名，同时保留旧名做迁移/回退", () => {
   );
 });
 
-test("自定义请求头不会覆盖鉴权与内容类型", () => {
-  const headers = parseCustomHeaders("Authorization: Bearer evil; Content-Type: text/plain; Host: evil; X-Ok: 1");
+test("自定义请求头不会覆盖鉴权、内容类型与 User-Agent", () => {
+  const headers = parseCustomHeaders(
+    "Authorization: Bearer evil; Content-Type: text/plain; Host: evil; user-agent: fake/1.0; User-Agent: fake/2.0; X-Ok: 1",
+  );
   assert.deepEqual(headers, { "X-Ok": "1" });
 });
 

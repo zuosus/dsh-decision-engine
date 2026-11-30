@@ -13,6 +13,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 // 用命名空间导入而不是具名导入：`readAnswers` 是本次要新增的出口，
 // 具名导入会让整个文件在**链接阶段**就失败（那不算「行为缺失」的红）。
@@ -76,6 +77,36 @@ test("OpenAI 用 Bearer 鉴权，不带 Google 的 x-goog-api-key", () => {
   assert.equal(headers.authorization, "Bearer sk-test");
   assert.equal(headers["content-type"], "application/json");
   assert.equal(headers["x-goog-api-key"], undefined);
+});
+
+// -------------------------------------------------------- User-Agent
+
+/** 本插件自己的版本号（与 package.json 同源，避免测试里写死版本）。 */
+const OWN_VERSION = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+).version;
+
+test("所有预设的请求头都带 User-Agent: dsh-decision-engine/<version>", () => {
+  for (const id of PROVIDER_IDS) {
+    const provider = resolveProvider({ provider: id });
+    const headers = buildHeaders(provider, "k");
+    assert.equal(
+      headers["User-Agent"],
+      `dsh-decision-engine/${OWN_VERSION}`,
+      `${id} 缺少正确的 User-Agent：${JSON.stringify(headers)}`,
+    );
+  }
+});
+
+test("User-Agent 不受自定义请求头覆盖（与鉴权头同级保护）", () => {
+  const provider = resolveProvider({
+    provider: "custom",
+    customBaseUrl: "https://gw.example.com/v1",
+    customHeaders: "User-Agent: fake/1.0; X-Trace: dsh",
+  });
+  const headers = buildHeaders(provider, "k");
+  assert.equal(headers["User-Agent"], `dsh-decision-engine/${OWN_VERSION}`);
+  assert.equal(headers["X-Trace"], "dsh");
 });
 
 // ------------------------------------------------------------ 请求体

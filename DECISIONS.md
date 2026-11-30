@@ -1,6 +1,29 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-098 所有预设 API 请求统一带 User-Agent: dsh-decision-engine/<version>（2026-11-30）
+
+**背景**：用户要求「all presets send `User-Agent: dsh-decision-engine/<version>` on its API requests」。此前 `buildHeaders()` 只构造鉴权头与 content-type，所有预设（systemone / siliconflow / duanyan / perplexity / openrouter / decisionmodels / google-decisions / openai-decisions / tokenhub / custom 及服务端下发）都没有自报身份；服务端无法按插件版本归因流量与排查问题。
+
+**决定**：
+
+1. **统一在传输层 `lib/wire-protocol.js` 的 `buildHeaders()` 加入 `User-Agent`**：它是所有决策请求、`/v1/models` 列表请求、endpoints 探测共用且唯一的请求头构造入口（index.js 三处 + verify-endpoint 脚本），改一处即覆盖全部预设与全部 API 请求，不需要逐个调用点补。
+2. **值 `dsh-decision-engine/<version>`，版本取自本包 `package.json`**：加载时同步读一次并缓存（Node >=20.3 的 `import ... with { type: "json" }` 尚不稳定，与 `index.js` 里 `readOwnPackage()` 同因）；读失败兜 `"unknown"`，与遥测的 `normalizeVersion` 兜底一致。发版只改 package.json，请求头自动跟上，杜绝硬编码漂移。
+3. **`User-Agent` 与 `authorization` / `content-type` 同级：最后写入、自定义头不可覆盖**：custom 的 `X-Trace` 等仍生效，但 `User-Agent: fake/1.0` 这类自定义头不能伪装插件身份——自报家门必须是可信的。并在 `parseCustomHeaders()` 的受保护名单里同步加入 `user-agent`（与 authorization / content-type / host 一样大小写不敏感地忽略）：否则 `user-agent: fake/1.0` 会以不同键名绕过 `buildHeaders` 的覆盖，在 fetch 里形成冲突头。
+
+**为什么**：
+
+- 放在传输层而非各决策点或调用点：`buildHeaders` 是「请求头长什么样」的唯一事实来源；分散补写必然漏掉列表请求与探测请求，而且新预设接入时又要记得补一次。
+- 版本读 package.json 而非写死：本仓库既有 `readOwnVersion()` 因版本漂移做过明确设计（见该文件注释），沿用同一口径才不会出现代码与包版本不一致的假标识。
+- 兜 `"unknown"` 而非报错：请求头是旁路信息，缺版本不能让决策热路径故障，符合插件 fail-open 的一贯红线。
+
+**红→绿**：`test/protocols.test.js` 新增 2 条——遍历所有 `PROVIDER_IDS` 断言 `User-Agent` 精确值、custom 自定义头不能覆盖；`test/providers.test.js` 扩展受保护头 1 条——大小写混合的 `user-agent` 也被忽略。实现前 3 条红（实际值 `undefined` / `fake/1.0` / 残留 `'User-Agent': 'fake/2.0'`，期望 `dsh-decision-engine/2.3.2` 与仅 `X-Ok`），实现后协议+provider 两组 92/92 绿，全套 1038/1038 绿。
+
+**验证**：`node --test test/` 全绿；`npm run verify`（含 `verify-wiring`）通过。
+
+**改动文件**：`lib/wire-protocol.js`、`lib/provider-endpoint.js`、`test/protocols.test.js`、`test/providers.test.js`、`DECISIONS.md`。
+
+
 ## DEC-097 统一 hero 图：JPEG→PNG 无损转换并移到仓库根 `hero.png`（2026-11-27）
 
 **背景**：插件有两份 README（英文 / 中文），首图引用 `docs/assets/hero.jpeg`（2240x960 JPEG）——图片埋在 `docs/assets/` 子目录里、格式是 JPEG。需要一份跨中英 README 统一引用的、位于仓库根的 `hero.png`，并被 npm 包收录。
