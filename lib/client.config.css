@@ -18,6 +18,8 @@
   padding: var(--de-space-3) !important;
 }
 .de-settings *, .de-settings *::before, .de-settings *::after { box-sizing: border-box; }
+/* Flex/grid children ignore UA [hidden]; keep it effective inside this scope. */
+.de-settings [hidden] { display: none !important; }
 .de-settings a {
   color: var(--de-muted) !important;
   text-decoration-thickness: 1px;
@@ -33,7 +35,8 @@
 }
 .de-settings__tabs {
   display: flex;
-  gap: var(--de-space-3) !important;
+  flex-wrap: wrap;
+  gap: 4px var(--de-space-3) !important;
   margin-bottom: var(--de-space-3) !important;
   border-bottom: 1px solid var(--de-border);
   border-color: var(--de-border) !important;
@@ -86,24 +89,13 @@
 .de-settings .de-slow__icon { color: var(--dsw-alias-state-warn-primary, #d9822b); }
 .de-settings .de-slow__text { margin: 4px 0 0; color: var(--de-muted); }
 .de-settings .de-cfg { display: flex; flex-direction: column; gap: 0; }
-.de-settings .de-cfg__section { display: flex; flex-direction: column; padding: var(--de-space-3) 0; }
-.de-settings .de-cfg__section:first-child { padding-top: 0; }
-.de-settings .de-cfg__section + .de-cfg__section { border-top: 1px solid var(--de-border); }
-.de-settings .de-cfg__section-hd {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: var(--de-space-2); width: 100%; margin: 0;
-  padding: var(--de-space-1) 0; border: 0; background: transparent;
-  color: var(--de-text); font: inherit; font-size: 15px;
-  font-weight: 600; text-align: left; cursor: pointer;
+/* A tab's body is the whole section now; the tab bar above is the navigation.
+ * Keep the tone line on the left so the four config tabs still read as one system. */
+.de-settings .de-cfg__section {
+  display: flex; flex-direction: column;
+  padding: var(--de-space-1) 0 0 var(--de-space-2);
+  border-left: 2px solid var(--de-border);
 }
-.de-settings .de-cfg__section-hd:hover { color: var(--de-accent); }
-.de-settings .de-cfg__section-left { display: flex; align-items: center; min-width: 0; }
-/* Titles already name these groups: coloured badges add no information. */
-.de-settings .de-cfg__section-ic { display: none; }
-.de-settings .de-cfg__section-body { display: flex; flex-direction: column; padding-top: var(--de-space-2); }
-.de-settings .de-cfg__section-body[hidden] { display: none; }
-.de-settings .de-cfg__chevron { color: var(--de-muted); transition: transform var(--de-transition); }
-.de-settings .de-cfg__chevron--open { transform: rotate(90deg); }
 .de-settings .de-cfg__row {
   display: grid !important;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -223,11 +215,11 @@
 }
 .de-settings input[aria-invalid="true"] { border-color: var(--dsw-alias-state-error-primary, Mark) !important; }
 .de-settings button { cursor: pointer; transition: color var(--de-transition), background-color var(--de-transition); }
-.de-settings button:not(.de-cfg__section-hd):not([aria-pressed]):not(.de-settings__tabs button) {
+.de-settings button:not([aria-pressed]):not(.de-settings__tabs button) {
   min-height: 32px; border-color: var(--de-border) !important;
   background: transparent !important; color: var(--de-text) !important;
 }
-.de-settings button:not(.de-cfg__section-hd):not([aria-pressed]):hover { background: var(--de-surface) !important; }
+.de-settings button:not([aria-pressed]):hover { background: var(--de-surface) !important; }
 .de-settings button:disabled { opacity: .5; cursor: not-allowed; }
 .de-settings :is(button, input, select, textarea, a):focus-visible {
   outline: 2px solid var(--de-accent); outline-offset: 3px;

@@ -96,6 +96,32 @@
 
 **改动文件**：`lib/custom-providers.js`（新增）、`lib/providers.json`（删掉 `custom` 条目）、`lib/providers.js`（import 数据层、`setReservedProviderIds`、`resolveProvider` 认列表 id 与老 `custom`、`providerCatalog(list)` + `customCatalogEntry`）、`lib/index.js`（`DEFAULTS`/schema/白名单/`validateProviderPatch`/`validateCustomProvidersPatch`/`normalizeCustomProvidersForWrite`/`persistKeys`/`buildKeyStatus`/`statusPayload`/`/models` 判据/导出）、`lib/client-src/39-config-page-custom-providers.js`（新增；原 `39-plugin-registration.js` 顺延为 `41-plugin-registration.js`——它是关闭 factory 的最后一片，任何新的组件内代码都必须排在它之前，否则会落在 factory 之外、拿不到 `t` / `S` / `h`）、`lib/client-src/02`、`06`、`16`、`31`、`32`、`33`、`34` 与 `lib/client.js`（配置页的多 provider 管理）、`test/custom-providers.test.js`（新增）、`test/custom-providers-route.test.js`（新增）、`test/providers.test.js`、`test/protocols.test.js`、`test/save-path.test.js`、`test/client-ui.test.js`、`test/config-design.test.js`、`scripts/verify-wiring.mjs`、`config.example.yml`、`README.md`、`README.zh.md`、`docs/custom-providers-contract.md`（新增）、`DECISIONS.md`。
 
+## DEC-104 配置页四个分组升级为一级 tab：五个平级 tab（2026-12-01）
+
+**背景**：用户原话——「插件配置页面，将 config 下面的4个项目都变成 tabs，去掉原来的 config。也就是变成5个 tabs。这样更容易看明白。」
+
+**决定**：
+
+1. **去掉聚合的「配置」tab**，把原来藏在它里面的四个可折叠分组提升为**一级 tab**：连接方式 / 守卫行为 / 记录与展示 / 模型与统计，与「统计与对比」并排，共 **5 个 tab**。`tab` 状态从 `config|stats` 变为 `connection|guard|record|model|stats`，默认 `connection`（第一次进来最可能要动的一组）。
+2. **正文常驻，非当前组 `hidden`**：切 tab 不卸载控件，填了一半的输入不会丢（延续 DEC-051 的「折叠是 hidden 不是卸载」原则）。视觉上同时只出现一组；tab 栏本身既是导航也是分隔，不再需要分组标题行、chevron 与 localStorage 折叠记忆。
+3. **删掉 `sectionOpen` useState（原槽位 19）与 localStorage 记忆**：折叠状态是纯 UI 偏好，过去写进 `localStorage`；现在 tab 由 React 状态表达，刷新后回到默认组，不再需要第二套持久化。相应地 `readSectionOpen` / `writeSectionOpen` / `SectionIcon` / `ensureCfgSectionCss` 的调用点全部移除；测试按「第 n 个 useState」注入状态的槽位从 19 起各前移一位。
+4. **页脚保存态跟随当前正文**：四个配置 tab 各有一份页脚（保存中 / 已保存 / 失败重试），统计页是只读的，不再挂页脚。
+5. **样式**：tab 栏 `flex-wrap: wrap` 容纳五个标题；分组保留 tone 语义色竖线；移除折叠专用的 `.de-cfg__section-hd` / `-body` / `-ic` / chevron 样式，补一条通用的 `.de-settings [hidden] { display: none !important }` 兜底（flex 子项会忽略 UA 的 hidden）。
+6. **i18n**：四个 tab 标题复用原分组标题的译文（连接方式 / 守卫行为 / 记录与展示 / 模型与统计），从英文词典删除不再出现的「配置」一项。
+
+**为什么**：用户要的是「更容易看明白」——一级 tab 把「先点哪个」直接摆出来，不再要求用户先猜哪一行是可展开的。保留正文常驻是为了不牺牲草稿安全性：切 tab 与过去折叠分组一样，不会清空输入。
+
+**红→绿**：改写 `test/client-ui.test.js` 的 DEC-051 折叠契约为 5-tab 契约（5 个按钮、选中态、常驻正文、归属关系、语义色），把「折叠是 hidden 不是卸载」改写成「切 tab 是 hidden 不是卸载」，并同步所有按 useState 槽位注入的测试（`chartsReady` 20→19、`dangerConfirmOpen` 23→22、`slowCalls` 24→23）。合并 main 的 DEC-101/102/103 后全套 **1137/1137** 绿，`build-client --check` 与 `verify-wiring` 同绿。
+
+**顺带修掉的两处**：
+
+- 页脚原本被我放在正文**之前**，`client-ui` 的「页脚只保留保存状态」用例抓到了（它断言页脚排在正文之后）。改成正文之后——先看内容，再看「刚才存没存」。
+- main 的 `3569942` 在两处测试注释里把「本地配置包在 `.de-cfg__local` 里」记成 DEC-100，但 DECISIONS.md 里从没有过 DEC-100（实际是 DEC-103 引入的锁定）。既然本条占用了 104，把那两处误引用改成 DEC-103，避免以后有人照着注释去找一条不存在的决策。
+
+**Playwright 目视复核**：把真实 `lib/client.js` + 真实 CSS 渲进真 DOM（真 React 桩 + 真 `/api/decision-engine/*` fixture），逐 tab 截图确认——5 个 tab 顺序正确、正文只显示当前组、统计页无页脚、620px 窄宽下 tab 栏不溢出。期间发现两处**测试看不见**的问题：一是 `hook · trigger` 渲染成 `undefined · undefined`，查下来是我的 fixture 缺字段（服务端会下发），不是代码缺陷；二是 mini-React 桩的 `useCallback` 没做记忆化，导致 effect 依赖每帧变化、无限重渲染——桩的问题，记下来避免下次再踩。
+
+**改动文件**：`lib/client-src/04-i18n-misc-dictionary.js`、`30-config-sections-meta.js`、`31-config-page-state.js`、`33-config-page-actions.js`、`35-config-page-connection-items.js`、`39-config-page-render.js`、`lib/client.config.css`、`lib/client.js`（构建产物）、`lib/client-src/README.md`、`test/client-ui.test.js`、`test/client-i18n.test.js`、`test/danger-approval-ui.test.js`、`test/danger-approval-save.test.js`、`test/free-candidates-ui.test.js`、`test/slow-call-ui.test.js`、`DECISIONS.md`。
+
 ## DEC-099 免费模型配置改成可下发的多通道数组 + 逐条测速 + 手动选择（2026-12-01）
 
 **背景**：用户要求「改造 free decision model 的 JSON 格式（当前格式增加一个新的 key，对应的内容是数组，这样可以保证 backward compatible），因为我们要推荐多个。插件从服务端收到多个配置后，需要用 ping / list models / trial request 等工具检查哪个配置速度更快，就默认选择它。同时也要在免费模型标签下列出所有配置和测试速度，让用户可以手动选择。」
