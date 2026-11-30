@@ -303,3 +303,43 @@ test("failed autosave is readable inside config root, retryable, and announced",
   const live = nodes(root, (node) => ["status", "alert"].includes(node.props.role));
   assert.ok(live.some((node) => text(node).includes(failure)), "save failure needs role=status or role=alert");
 });
+
+test("配置页必须自己注入样式表：真实宿主里没有别处会注（DEC-104 回归）", () => {
+  // 回归事故：DEC-104 把四个折叠分组改成五个一级 tab 时，注入样式的那个
+  // `useEffect` 是和折叠状态绑在一起的，删折叠逻辑时被一起删掉了。结果在
+  // 真实宿主里整页退化成**无样式的裸按钮**——灰底、直角、徽标粘连，用户
+  // 截图报「tab 和按钮的样式都太丑了」。
+  //
+  // 为什么单元测试没抓到：测试桩的 `useEffect` 是 SSR 语义（不执行），而
+  // 复现脚本当时自己塞了一份 CSS，两条路径都绕开了真实注入点。所以这条
+  // 断言直接钉**源码**：配置页的状态分片里必须调用 ensureCfgSectionCss()。
+  const stateSlice = readFileSync(
+    new URL("../lib/client-src/31-config-page-state.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    stateSlice,
+    /ensureCfgSectionCss\s*\(\s*\)/,
+    "配置页状态分片必须调用 ensureCfgSectionCss()，否则真实宿主里整页无样式",
+  );
+
+  // 注入函数与样式常量必须真的存在且带上样式内容（构建期由 client.config.css 覆盖）。
+  const styleSlice = readFileSync(
+    new URL("../lib/client-src/08-style-injection.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(styleSlice, /function\s+ensureCfgSectionCss\s*\(/, "ensureCfgSectionCss 必须存在");
+  assert.match(styleSlice, /CFG_SECTION_STYLE_ID\s*=\s*"dsh-decision-engine-cfg-section-css"/,
+    "样式标签 id 是幂等判定的唯一依据，不能改名");
+
+  // 构建产物里 CSS 必须已经内联进去：空的样式表注了等于没注。
+  const bundle = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
+  assert.ok(
+    bundle.includes(".de-settings__tabs button"),
+    "构建产物里应含 tab 栏样式（构建期把 client.config.css 覆盖进 CFG_SECTION_CSS）",
+  );
+  assert.ok(
+    bundle.includes(".de-cfg__provider-grid button"),
+    "构建产物里应含 provider 网格按钮样式",
+  );
+});
