@@ -21,6 +21,34 @@
 
 **改动文件**：`lib/client-src/33-config-page-actions.js`（`data-key-configured`）、`lib/client.config.css`（两档新规则）、`lib/client-src/35-config-page-connection-items.js`（行注释）、`lib/client.js`（构建产物）、`test/config-design.test.js`。
 
+## DEC-107 密钥保存位置的两档合并为一块分段控件（2026-12-01）
+
+**背景**：用户原话——「API key storage 2 options, making them a segmented control button」。DEC-084 把它从下拉改成标题下方的 grid 线框按钮后，两档各自带 1px 边框与 6px 圆角、中间留 8px 缝：视觉上是两个互不相干的开关，而「存到 .credentials.yaml」和「存进 config.yml」明明是同一条选择轴上的相邻取值。判断沿用 DEC-095 对「人工审核比例」四档的那一条：缝隙把一条轴切成了几块，用户得自己脑补它们的连续性。
+
+**决定**（DOM 换控件，CSS 复用已有的分段控件语言）：
+
+1. **复用 DEC-085 的分段控件，不新造外形**：容器 `de-cfg__seg` + 新增的块级修饰 `de-cfg__seg--block`，两个段 `de-cfg__seg-item`。配置页里「决策模型参与点」的三态按钮早就是这个控件，密钥保存位置改用同一种，页面上就不再有两套并行。
+
+2. **只有容器画框**：外框、圆角、2px 内衬与段间 2px 缝隙全部由容器承担；段自身边框透明，选中段用 `--de-accent` 反色加 1px accent 描边。段与段之间不再各画一条边，读起来才是一整块。
+
+3. **块级修饰只补尺寸**：`--block` 让容器 `display: flex; width: 100%`，段 `flex: 1 1 0` 等宽平分，段高 30px、字号 12px、`white-space: nowrap`（「插件配置 config.yml」换行会把两档撑成不同高度）。
+
+4. **位置与保存节奏零改动**：仍在标题与说明之间的正文列（DEC-084），点选仍走 `setStorageDraft` + `scheduleSave(..., true)` 即选即存；选中语义仍由 `aria-pressed` 承担，另有 `role="group"` 与 `aria-label`，读屏器读成「一个组、两档」。
+
+5. **顺带补上漏掉的 `t()`**：两个段的文案在 `02-i18n-config-dictionary.js` 里早有英文条目（`.credentials.yaml (default)` / `Plugin config config.yml`），源码却写的是中文字面量——英文界面下这两档一直显示中文。这次一并包上 `t()`。
+
+6. **旧类与旧规则一并删除**：`de-cfg__storage-grid` 从 `client.config.css` 的三处选择器组里移除，不留死样式；测试用 `doesNotMatch` 钉住它不会回来。
+
+**为什么不用 DEC-095 的「紧贴 + 分隔线」外形**：那是给四档单调轴用的；只剩两档时唯一的分隔线正好落在视觉正中，会把控件读成「左半 / 右半」。2px 内衬加选中色块是 iOS 分段控件的原生形态，也是配置页里那块三态控件的样子——同一页里出现两种分段外形，才是真正的不一致。
+
+**为什么去掉按钮上的 `title`**：两档文案本身就是完整短语（`.credentials.yaml（默认）` / `插件配置 config.yml`），不需要 tooltip 复述；分段控件里弹出一个不对齐的小气泡只会碍事。
+
+**红→绿**：先改测试——`test/client-ui.test.js` 两条（断言 `de-cfg__seg--block` 容器、两段 `de-cfg__seg-item`、恰好一个 `aria-pressed`、旧 `de-cfg__storage-grid` 不出现），`test/config-design.test.js` 两条（容器在标题与说明之间、CSS 里容器横排占满、两段等宽、旧类规则清零）。实现前 4 条全红（「密钥保存位置行应含 de-cfg__seg--block 分段控件」等），实现后全套 **1144/1144 通过**，`build-client --check` 与 `verify-wiring` 全绿。
+
+**验证（Playwright，真实 CSS 渲染）**：用 `git show HEAD:lib/client.config.css` 的旧样式与新样式各渲染一份同构 DOM（宿主语义令牌取 app.asar 里的 deepseek / neutral-bluish 色值，浅色与深色各一份），同时读计算样式与逐像素比对：新控件容器 `display: flex`、唯一一条 1px 外框、`padding 2px`，两段各 196×30 等宽；顶边那 1px 在整宽（含两段接缝）都是同一个边框色，旧形态在接缝处是页面底色——「一整块」与「两个框」在像素上可区分。选中段填充 `#4176e6`（深色主题 `#7aaaff`），未选中段与底色一致。
+
+**改动文件**：`lib/client-src/35-config-page-connection-items.js`、`lib/client.config.css`、`lib/client.js`（构建产物）、`test/client-ui.test.js`、`test/config-design.test.js`、`DECISIONS.md`。
+
 ## DEC-105 配置入口从插件详情页搬到 DSH 设置：注册 `settings.section`（2026-12-01）
 
 **背景**：用户原话——「将插件的设置从插件配置页面搬到 DSH 设置里，为他创建一个单独的 setting item」。此前配置页注册在 `plugins.bundle.config`（key = 包名），入口只在插件详情页：用户得先点 Sidebar 的 Plugins、在列表里找到 Decision Engine、再点进去，才看得见这张表。而设置（`sidebar.settings` 打开的面板）是所有人都会去翻的地方，本插件的九项开关本来就更像「设置」而不是「插件信息」。

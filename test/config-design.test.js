@@ -282,7 +282,7 @@ test("模型 picker 改成标题与说明之间的 grid 按钮，含自动项与
   assert.equal(buttons.filter((b) => b.props["aria-pressed"] === true).length, 1, "only one model selected");
 });
 
-test("密钥保存位置 picker 改成标题与说明之间的 grid 按钮", async () => {
+test("密钥保存位置两档合并为一块分段控件（DEC-107）", async () => {
   const root = await render();
   const row = nodes(root, (node) => hasClass(node, "de-cfg__row") && node.props["data-field"] === "keyStorage")[0];
   assert.ok(row, "keyStorage row missing");
@@ -290,14 +290,32 @@ test("密钥保存位置 picker 改成标题与说明之间的 grid 按钮", asy
   const children = (textCol.children ?? []).filter((node) => node !== null && typeof node === "object");
   const label = children.find((node) => hasClass(node, "de-cfg__label"));
   const hint = children.find((node) => hasClass(node, "de-cfg__hint"));
-  const grid = children.find((node) => hasClass(node, "de-cfg__storage-grid"));
-  assert.ok(grid, "storage grid must live between title and desc");
-  assert.ok(children.indexOf(grid) > children.indexOf(label) && children.indexOf(grid) < children.indexOf(hint),
-    "storage grid must be placed between title and desc");
-  const buttons = nodes(grid, (node) => node.type === "button" && Object.hasOwn(node.props, "aria-pressed"));
+  const seg = children.find((node) => hasClass(node, "de-cfg__seg") && hasClass(node, "de-cfg__seg--block"));
+  assert.ok(seg, "storage segmented control must live between title and desc");
+  assert.ok(children.indexOf(seg) > children.indexOf(label) && children.indexOf(seg) < children.indexOf(hint),
+    "storage segmented control must be placed between title and desc");
+  // 一整块控件：一个 group、两个段；不能退回「两个各自画框的按钮」。
+  assert.equal(seg.props.role, "group", "两档分段控件应是一个 group");
+  assert.equal(seg.props["aria-label"], "密钥保存位置", "分段控件要有可读的名字");
+  const buttons = nodes(seg, (node) => node.type === "button");
   assert.equal(buttons.length, 2, "应有 credentials 与 config 两个按钮");
   assert.equal(buttons.filter((b) => b.props["aria-pressed"] === true).length, 1, "only one storage selected");
   assert.ok(text(buttons[0]).includes(".credentials.yaml"), "默认应高亮 .credentials.yaml");
+  assert.equal(children.some((node) => hasClass(node, "de-cfg__storage-grid")), false,
+    "旧的 de-cfg__storage-grid 不该再出现");
+});
+
+test("分段控件的外框只画一次，两档等宽并排（DEC-107）", () => {
+  // 外形就是语义：两档是同一条选择轴的相邻取值，应读成「一个控件、两个刻度」。
+  // 外框与圆角只在容器上；段自身不画框（与 DEC-095 的人工审核比例控件同一套）。
+  assert.match(css, /\.de-cfg__seg--block\b[^{}]*\{[^{}]*display\s*:\s*flex\b/,
+    "两档分段控件要横排（flex），而不是各占一格的 grid");
+  assert.match(css, /\.de-cfg__seg--block\b[^{}]*\{[^{}]*width\s*:\s*100%/,
+    "两档分段控件要占满正文列的宽度");
+  assert.match(css, /\.de-cfg__seg--block\s+\.de-cfg__seg-item\b[^{}]*\{[^{}]*flex\s*:\s*1\s+1\s+0/,
+    "两档要等宽平分容器");
+  assert.doesNotMatch(css, /de-cfg__storage-grid/,
+    "旧的两档 grid 类与规则要一并删除，不留死样式");
 });
 
 test("决策模型参与点三态按钮有 scoped CSS 框线与选中态（DEC-085）", () => {

@@ -129,12 +129,13 @@
   color: var(--de-muted); opacity: 1 !important; line-height: 1.6 !important;
 }
 .de-settings .de-cfg__note { font-size: 12px !important; }
-/* Discrete pickers (provider / model / key storage): a grid of wireframe
- * buttons under the row title. Selected button gets a filled highlight with
- * inverted text; providers that already have a key carry a trailing badge. */
+/* Discrete pickers (provider / model): a grid of wireframe buttons under the
+ * row title. Selected button gets a filled highlight with inverted text;
+ * providers that already have a key carry a trailing badge. Key storage is no
+ * longer one of these: two adjacent values of one axis became a single
+ * segmented control in DEC-107. */
 .de-settings .de-cfg__provider-grid,
-.de-settings .de-cfg__model-grid,
-.de-settings .de-cfg__storage-grid {
+.de-settings .de-cfg__model-grid {
   display: grid;
   /* 112px is the narrowest that keeps "Perplexity Decider" and
    * "Google AI Studio Decisions" from wrapping to three lines; below that the
@@ -148,8 +149,7 @@
   margin: var(--de-space-1) 0;
 }
 .de-settings .de-cfg__provider-grid button,
-.de-settings .de-cfg__model-grid button,
-.de-settings .de-cfg__storage-grid button {
+.de-settings .de-cfg__model-grid button {
   display: flex; align-items: center; justify-content: center;
   /* Column direction + a fixed min-height: a two-line label ("Google AI /
    * Studio Decisions") and a one-line label must still end up the same height,
@@ -162,12 +162,12 @@
   overflow-wrap: anywhere;
   transition: background var(--de-transition), border-color var(--de-transition);
 }
-.de-settings :is(.de-cfg__provider-grid, .de-cfg__model-grid, .de-cfg__storage-grid) button:hover {
+.de-settings :is(.de-cfg__provider-grid, .de-cfg__model-grid) button:hover {
   background: var(--de-surface) !important;
   border-color: var(--de-text) !important;
 }
-.de-settings :is(.de-cfg__provider-grid, .de-cfg__model-grid, .de-cfg__storage-grid) button[aria-pressed="true"],
-.de-settings :is(.de-cfg__provider-grid, .de-cfg__model-grid, .de-cfg__storage-grid) button[aria-pressed="true"]:hover {
+.de-settings :is(.de-cfg__provider-grid, .de-cfg__model-grid) button[aria-pressed="true"],
+.de-settings :is(.de-cfg__provider-grid, .de-cfg__model-grid) button[aria-pressed="true"]:hover {
   background: var(--de-accent) !important;
   color: var(--dsw-alias-state-business-contrast, var(--de-surface, Canvas)) !important;
   border-color: var(--de-accent) !important;
@@ -217,6 +217,27 @@
   color: var(--dsw-alias-state-business-contrast, var(--de-surface, Canvas)) !important;
   border-color: var(--de-accent) !important;
   background: var(--de-accent) !important;
+}
+/* 密钥保存位置的两档分段控件（DEC-107）。
+ * 与上面的三态按钮同一套类名，差别只在于它横向占满正文列、两档等宽：
+ * 两个相邻取值属于同一条轴，外形就该是一整块控件。外框与 2px 内衬只在
+ * 容器上画一次，段自身不画框；选中段靠 --de-accent 反色的那一块读出来，
+ * 不开新色、不写死颜色，明暗主题自动跟随。 */
+.de-settings .de-cfg__seg--block {
+  display: flex; width: 100%;
+  margin: var(--de-space-1) 0;
+}
+.de-settings .de-cfg__seg--block .de-cfg__seg-item {
+  flex: 1 1 0; min-width: 0;
+  display: flex; align-items: center; justify-content: center;
+  min-height: 30px; padding: 4px 10px;
+  font-size: 12px;
+  /* 标签最长是「插件配置 config.yml」：分段里换行会让两档高度不一致，
+   * 把整块控件撑成两行。 */
+  line-height: 1.35; white-space: nowrap;
+}
+.de-settings .de-cfg__seg--block .de-cfg__seg-item:disabled {
+  opacity: .5; cursor: not-allowed;
 }
 .de-settings .de-cfg__seg-item[aria-pressed="true"][data-tone="enforce"] {
   background: rgba(74, 222, 128, .35) !important;

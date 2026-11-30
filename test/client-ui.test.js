@@ -944,21 +944,41 @@ test("模型 picker 是 grid 按钮：自动项 + 候选项，点选即落盘", 
   assert.equal(JSON.parse(call.init.body).systemoneModel, "SemIf");
 });
 
-test("密钥保存位置 picker 是 grid 按钮：默认 credentials，点 config 即落盘", async () => {
-  const { tree } = await render(stateWith({}), {
-    slots: { [SLOTS.decisions]: decisionsFixture },
-  });
-  const grid = findNode(connectionRow(tree, "keyStorage"),
-    (node) => (node.props?.className ?? "").split(/\s+/).includes("de-cfg__storage-grid"));
-  assert.ok(grid !== undefined, "密钥保存位置行应含 de-cfg__storage-grid");
-  const buttons = [];
+/**
+ * 密钥保存位置的两档控件（DEC-107）：一整块分段控件，而不是两个各自画框的按钮。
+ * 类名与三态按钮（DEC-085）同一套：容器 de-cfg__seg + de-cfg__seg--block（占满
+ * 正文列的两档并排），段 de-cfg__seg-item，选中态一律 aria-pressed。
+ */
+function isStorageSeg(node) {
+  const classes = (node?.props?.className ?? "").split(/\s+/);
+  return node?.type === "div" && classes.includes("de-cfg__seg") && classes.includes("de-cfg__seg--block");
+}
+
+function storageSegItems(seg) {
+  const items = [];
   (function walk(node) {
     if (!node || typeof node !== "object") return;
     if (Array.isArray(node)) return node.forEach(walk);
-    if (node.type === "button" && Object.hasOwn(node.props ?? {}, "aria-pressed")) buttons.push(node);
+    if (node.type === "button") items.push(node);
     walk(node.children);
-  })(grid);
+  })(seg);
+  return items;
+}
+
+test("密钥保存位置是分段控件：默认 credentials，点 config 即落盘", async () => {
+  const { tree } = await render(stateWith({}), {
+    slots: { [SLOTS.decisions]: decisionsFixture },
+  });
+  const seg = findNode(connectionRow(tree, "keyStorage"), isStorageSeg);
+  assert.ok(seg !== undefined, "密钥保存位置行应含 de-cfg__seg--block 分段控件");
+  assert.equal(seg.props.role, "group", "两档分段控件应是一个 group");
+  const buttons = storageSegItems(seg);
   assert.equal(buttons.length, 2, "应有 credentials 与 config 两个按钮");
+  for (const button of buttons) {
+    assert.ok((button.props.className ?? "").split(/\s+/).includes("de-cfg__seg-item"),
+      "分段按钮要带 de-cfg__seg-item 类，外框由容器画");
+    assert.ok(Object.hasOwn(button.props, "aria-pressed"), "分段按钮必须带 aria-pressed");
+  }
   assert.ok(buttons[0].props["aria-pressed"] === true, "默认高亮 credentials");
 
   const stub = stubFetch();
@@ -973,20 +993,19 @@ test("密钥保存位置 picker 是 grid 按钮：默认 credentials，点 confi
   assert.equal(JSON.parse(call.init.body).keyStorage, "config");
 });
 
-test("密钥保存位置是两档 grid 按钮，默认 .credentials.yaml", async () => {
+test("密钥保存位置是两档分段控件，默认 .credentials.yaml", async () => {
   const { text, tree } = await render(stateWith({}));
   assert.ok(text.includes("密钥保存位置"), "缺少「密钥保存位置」");
-  const grid = findNode(connectionRow(tree, "keyStorage"),
-    (node) => (node.props?.className ?? "").split(/\s+/).includes("de-cfg__storage-grid"));
-  assert.ok(grid !== undefined, "没有找到存储位置 grid");
-  const buttons = [];
-  (function walk(node) {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) return node.forEach(walk);
-    if (node.type === "button" && Object.hasOwn(node.props ?? {}, "aria-pressed")) buttons.push(node);
-    walk(node.children);
-  })(grid);
+  const row = connectionRow(tree, "keyStorage");
+  const seg = findNode(row, isStorageSeg);
+  assert.ok(seg !== undefined, "没有找到存储位置分段控件");
+  // 旧形态（两个各自画框的 grid 按钮）必须彻底消失：留着旧容器就还是「两个开关」。
+  assert.equal(findNode(row, (node) => (node.props?.className ?? "").split(/\s+/).includes("de-cfg__storage-grid")), null,
+    "旧的 de-cfg__storage-grid 不该再出现");
+  const buttons = storageSegItems(seg);
   assert.equal(buttons.length, 2, "应有 credentials 与 config 两档");
+  assert.equal(buttons.filter((button) => button.props["aria-pressed"] === true).length, 1,
+    "恰好一档被选中");
   assert.ok(buttons[0].props["aria-pressed"] === true, "默认应高亮 credentials");
   assert.ok(buttons[1].props["aria-pressed"] === false, "config 默认不高亮");
   assert.ok(text.includes(".credentials.yaml"), "没有说明会存进 .credentials.yaml");
