@@ -187,6 +187,20 @@ test("configuration stylesheet removes old multicolour icon tone backgrounds", (
     "old multicolour section tone variables must not survive the redesign");
 });
 
+test("锁定的本地配置块：灰化 + 只读说明不被灰化（DEC-102）", () => {
+  assert.ok(css.trim(), "configuration stylesheet must exist before asserting lock styles");
+  // 整块灰化：条子本身（除说明行外）降透明度并去色。
+  assert.match(css, /\.de-settings \.de-cfg__local--locked > \*:not\(\.de-cfg__local-lock\)\s*\{[^}]*filter:\s*grayscale\(1\)/,
+    "locked block must desaturate its rows");
+  // 鼠标层也挡住：只在渲染时给 disabled 会漏掉指针悬停反馈（行看着还能点）。
+  assert.match(css, /\.de-settings \.de-cfg__local--locked\s*\{[^}]*pointer-events:\s*none/,
+    "locked block must not react to the pointer");
+  // 说明行必须**不**被灰掉，否则它和灰字一起沉下去就等于没写；
+  // 而且父级关掉 pointer-events 后它要能重新接收指针（可选中、可读）。
+  assert.match(css, /\.de-settings \.de-cfg__local--locked \.de-cfg__local-lock\s*\{[^}]*pointer-events:\s*auto/,
+    "the lock notice must stay interactive/readable inside a locked block");
+});
+
 test("服务提供方用 grid 线框 buttons 渲染在标题与说明之间，选中高亮反色", async () => {
   const root = await render();
   const row = nodes(root, (node) => hasClass(node, "de-cfg__row") && node.props["data-field"] === "provider")[0];

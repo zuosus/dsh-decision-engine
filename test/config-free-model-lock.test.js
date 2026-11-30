@@ -221,17 +221,61 @@ function channel(over = {}) {
  *   - "fallback" 开关开着但服务端不可用（已回落到本地手动配置）；
  *   - "off"      开关关着。
  */
-function statusWith(free) {
+function statusWith(free, options = {}) {
   const enabled = free !== "off";
   const active = free === "active";
+  const provider = options.provider ?? "systemone";
+  const customProvider = {
+    id: "custom",
+    label: "公司网关",
+    baseUrl: "https://gw.example.com/v1",
+    endpointStyle: "auto",
+    headers: "",
+    apiKeyEnv: "",
+    model: "gw-model",
+    keyConfigured: true,
+    keyHint: "…0003",
+    valid: true,
+    error: "",
+  };
   return {
     enabled: true,
     mode: "shadow",
-    provider: "systemone",
+    provider,
     providerLabel: "systemone",
     providerValid: true,
     providerError: "",
-    providerCatalog: providerCatalog(),
+    // 选中自定义条目时，catalog 末尾追加一条 userDefined 条目（DEC-101 的形状）。
+    providerCatalog:
+      provider === "custom"
+        ? [
+            ...providerCatalog(),
+            {
+              id: "custom",
+              label: "公司网关",
+              labelEn: "Company gateway",
+              baseUrl: customProvider.baseUrl,
+              endpointStyle: "auto",
+              protocol: "systemone",
+              capabilities: { thinkMode: true },
+              supportsThinkMode: true,
+              defaultModel: "",
+              apiKeyEnv: "DECISION_ENGINE_CUSTOM_KEY",
+              keyField: "",
+              modelField: "",
+              keyEnvField: "",
+              requiresModel: false,
+              models: [],
+              modelCapabilities: {},
+              knownModels: [],
+              hint: "自定义决策服务：自建 llama.cpp / vLLM、企业网关或第三方中转",
+              hintEn: "Custom decision service",
+              customizable: true,
+              userDefined: true,
+            },
+          ]
+        : providerCatalog(),
+    customProviders: provider === "custom" ? [customProvider] : [],
     baseUrl: active ? "https://fast.example.com/v1" : "https://api.typesafe.ai/v1/decisions",
     rawBaseUrl: "https://api.typesafe.ai/v1",
     customBaseUrl: "",
@@ -353,6 +397,25 @@ test("守卫行为分组不受影响：锁定块只含连接方式里的本地�
   assert.ok(guardRow !== null, "找不到「启用守卫」这一行");
   for (const control of controlsIn(guardRow)) {
     assert.notEqual(control.props.disabled, true, "守卫开关与用哪个模型无关，不该被锁");
+  }
+});
+
+test("免费模型生效时：自定义 provider 编辑区的输入框也一起锁上", async () => {
+  // DEC-101 之后，自定义 provider 的字段仍然属于本地配置（地址、key、模型、
+  // 请求头全在用户那边）。它和内置预设一样不进任何请求，所以也得锁。
+  const { tree } = await render(statusWith("active", { provider: "custom" }));
+  const block = localBlock(tree);
+  assert.ok(block !== null, "找不到本地配置块");
+  assert.ok(
+    block.props.className.split(/\s+/).includes(LOCK_CLASS),
+    `块上没有锁定类：${block.props.className}`,
+  );
+  for (const field of ["custom-custom-label", "custom-custom-url", "custom-custom-model"]) {
+    const row = findNode(block, (node) => node.props?.["data-field"] === field);
+    assert.ok(row !== null, `${field} 这一行不在锁定块里`);
+    for (const control of controlsIn(row)) {
+      assert.equal(control.props.disabled, true, `${field} 的 ${control.type} 未被禁用`);
+    }
   }
 });
 
