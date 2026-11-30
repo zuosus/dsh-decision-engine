@@ -301,6 +301,9 @@ const providerKeys = [
   "serverProvider",
   // 免费模型兜底：与上面同一个理由——少一个 schema 键，那一行拨了也存不下。
   "backupModel",
+  // 手动选中的免费通道（DEC-099）：少一个 schema 键，「固定用某条」存不下，
+  // 下次回显又变回「自动」——用户会以为自己的选择没被记住。
+  "freeModelCandidate",
   "baseUrl",
   "customBaseUrl",
   "customEndpointStyle",

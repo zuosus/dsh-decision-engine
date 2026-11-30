@@ -1,6 +1,41 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+
+## DEC-099 免费模型配置改成可下发的多通道数组 + 逐条测速 + 手动选择（2026-12-01）
+
+**背景**：用户要求「改造 free decision model 的 JSON 格式（当前格式增加一个新的 key，对应的内容是数组，这样可以保证 backward compatible），因为我们要推荐多个。插件从服务端收到多个配置后，需要用 ping / list models / trial request 等工具检查哪个配置速度更快，就默认选择它。同时也要在免费模型标签下列出所有配置和测试速度，让用户可以手动选择。」
+
+**决定**：
+
+1. **加键不改格式**：载荷新增 `candidates: [...]`，顶层 `baseUrl` / `model` / `endpointStyle` / `key` **逐字保留且仍是权威值**。老客户端只读顶层，因此老载荷的行为完全不变；新客户端把顶层当作第 0 条通道，并按下发顺序把数组项追加在后。数组里与顶层指向同一「地址 + 模型」的项**合并**（采纳数组给的 id / label），不会出现两条一模一样的通道。
+2. **数组坏项逐条跳过，顶层坏项整笔拒绝**：这个不对称是刻意的。顶层非法 → 没有配置可用，只能整笔拒绝；数组里的某一项写错 → 不该把主通道一起拖下水。`candidates` 本身不是数组时按「没有」处理，同样不整笔拒绝。
+3. **三档探测，越深越可信**：`ping`（只证明链路通，401 也算通）→ `models`（证明 key 与地址的搭配，401/403 在这里打住、不再打 trial）→ `trial`（真的答一道最小决策题，唯一能证明「能给出裁决」的证据）。排序**先比档位再比延迟**：一条 800ms 但真答出决策题的通道，胜过一条 20ms 只 ping 通的。`failed` < `unknown` < `ping` < `models` < `trial`——「还没测」不能冒充「测通了」，「测过且失败」也不能排到「还没测」前面。
+4. **trial 有预算**：默认只对 ping 得最快的 3 条做 trial。服务端一次可能下发 8 条，全做 trial 就是 8 次真实决策请求，而这只是「打开配置页」的副作用。全部探测并发、每档独立超时、失败只降级。
+5. **`fastest` 必须有证据**：只有档位 >= `ping` 的通道才配被标成最快。否则「还没测」会显示成「最快」并被默认选中，第一次请求可能直接失败。
+6. **手动选择压过测速，但不改写「哪条快」**：`freeModelCandidate` 存的是**id 而不是地址**（地址会随服务端迁移而变）。选中项排第一并标 `chosen`，`fastest` 仍标真正最快的那条——界面要能同时说清「你选的是 B」和「A 才是最快的」，否则用户看不出自己的选择是不是次优的。id 已不在下发列表里时**回落最快**并报 `chosenMissing`，而不是让免费模型整段失效。
+7. **`serverOverride()` 是唯一决定点**：多通道时它只返回**选中的那一条**，形状仍是 `{ baseUrl, model, endpointStyle, key }`。因此 `classify` / 探测 / 兜底这些上层请求路径一行都没改。
+8. **`/status` 的生效值改取选中候选**：原来回显 `state.baseUrl`（顶层那份）。多通道时那会造成最误导人的偏差——界面说「正在用 slow」，实际打的是 fast。现在 `baseUrl` / `model` / `keyHint` 都来自选中的候选，`state.*` 只作为「没有候选时」的兜底。
+
+**为什么**：
+
+- **纯函数与网络分层**：`lib/free-candidates.js`（归一 / 排序 / 挑选）不 import 任何东西、不发请求、不读时钟，因此能在裸 Node 下断言；`lib/free-probe.js`（三档探测）必须注入 `fetchImpl`。把两者混在一起，排序逻辑就只能靠「发不发得出请求」来间接验证。
+- **不落盘**：测速结果只在内存里活 5 分钟（`PROBE_TTL_MS`）。落盘会让昨天的一次测量在今天仍然决定默认通道。
+- **进决策热路径的只有「选哪条」这一个判断**：测速是旁路（启动、打开面板、点「重新获取」三个触发点，都不 await）。让每次工具调用等测速，等于把守卫拖慢。
+- **`fetchImpl` 用 `Object.hasOwn` 而不是 `??`**：`??` 会把显式传入的 `null` 也落到 `globalThis.fetch` 上，于是「没有 fetch 的环境」那条测试真的去打了网络（本项目的测试全离线，踩过一次）。
+
+**红→绿**：`test/free-candidates.test.js` 17 条、`test/free-probe.test.js` 17 条、`test/server-config.test.js` 新增 4 条、`test/free-candidates-route.test.js` 8 条、`test/free-candidates-ui.test.js` 10 条。实现前逐组红（模块不存在 / `candidates` 键缺失 / `/status` 没有 `candidates` 字段 / 界面无通道行），实现后全绿；全套 **1094/1094**，`verify-wiring`（含新增的 `Config 含 provider 键 freeModelCandidate`）与 `build-client --check` 全绿。
+
+**踩到的坑（记下来避免重犯）**：
+
+1. **抽分片抽到了 factory 外面**：新建 `40-config-page-free-channels.js` 时前缀 40 落在 `39-plugin-registration.js` 的 `});` 之后，函数体直接跑到模块作用域里，`h` / `t` 全部 ReferenceError。修法是把 39→40、38→39、…、34→35 依次后移，给新分片腾出 **34**（必须在 `StartluxPage` 的闭包内、且在调用它的 35 号之前）。
+2. **靠闭包「刚好能看见」的变量**：抽出来的那段用到 `view` / `draft` / `busy` / `setDraft` / `scheduleSave` / `row`，它们原本是 35 号那一层数组里的局部名字。改成**显式传参**，否则别人重排分片时会静默变成 ReferenceError。
+3. **测试用裸子串定位按钮**：`title` 里有「模型 m-slow」，拿 `"slow"` 去比会命中 fast 那个按钮。改成按可见文案（host）定位。
+4. **保存类用例需要 `providerCatalog` 非空**：`providerFieldsOf()` 拿不到字段映射时 `flush()` 会整笔延后，表现为「点了但没 PUT」——与 DEC-093 那个 bug 的症状一模一样，容易误诊。
+5. **Playwright 目视复核抓到一个纯逻辑测试漏掉的显示错误**：一条「测过且失败」的通道在按钮上显示成「未测速」——那等于告诉用户它只是还没轮到，而实际插件已经明确判它不可用。修成按档位回退（`failed` → 「失败」、`unknown` → 「未测速」），并补断言把「失败通道不得显示未测速」钉死。纯虚拟 DOM 的渲染测试只看「有没有那行字」，看不出两种状态被画成同一个词。
+
+**改动文件**：`lib/free-candidates.js`（新增）、`lib/free-probe.js`（新增）、`lib/server-config.js`、`lib/index.js`、`lib/client-src/34-config-page-free-channels.js`（新增）、`lib/client-src/15/16/32-config-page-*.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client-src/35-config-page-connection-items.js`（原 34）、`lib/client-src/36..40`（原 35..39，仅重命名）、`lib/client.js`（构建产物）、`test/free-candidates.test.js`、`test/free-probe.test.js`、`test/free-candidates-route.test.js`、`test/free-candidates-ui.test.js`、`test/server-config.test.js`、`scripts/verify-wiring.mjs`、`config.example.yml`、`README.md`、`README.zh.md`、`lib/client-src/README.md`、`DECISIONS.md`。
+
 ## DEC-098 所有预设 API 请求统一带 User-Agent: dsh-decision-engine/<version>（2026-11-30）
 
 **背景**：用户要求「all presets send `User-Agent: dsh-decision-engine/<version>` on its API requests」。此前 `buildHeaders()` 只构造鉴权头与 content-type，所有预设（systemone / siliconflow / duanyan / perplexity / openrouter / decisionmodels / google-decisions / openai-decisions / tokenhub / custom 及服务端下发）都没有自报身份；服务端无法按插件版本归因流量与排查问题。
