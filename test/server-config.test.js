@@ -87,7 +87,16 @@ test("parseServerConfig 常量与冻结接口一致", () => {
 test("parseServerConfig 接受合法配置并归一字段", () => {
   const parsed = parseServerConfig({ ...OK_BODY, baseUrl: "https://gw.example.com/v1/", key: `  ${FAKE_KEY}  ` });
   assert.equal(parsed.ok, true);
-  assert.deepEqual(Object.keys(parsed.value), ["baseUrl", "model", "endpointStyle", "key", "ttlSeconds"]);
+  // 键集是**冻结契约**（上层按字段名消费）：新增键必须在这里显式登记，
+  // 否则「悄悄多了一个字段」与「悄悄少了一个字段」都测不出来。
+  assert.deepEqual(Object.keys(parsed.value), [
+    "baseUrl",
+    "model",
+    "endpointStyle",
+    "key",
+    "ttlSeconds",
+    "candidates",
+  ]);
   // base URL 去掉结尾斜杠、key 去掉首尾空白：两者都会被拿去拼接与发送。
   assert.equal(parsed.value.baseUrl, "https://gw.example.com/v1");
   assert.equal(parsed.value.key, FAKE_KEY);
@@ -176,6 +185,79 @@ test("parseServerConfig 夹取 ttlSeconds 并拒绝非有穷数字", () => {
   for (const ttlSeconds of [NaN, Infinity, -Infinity, "600", null, {}]) {
     assert.equal(parseServerConfig({ ...OK_BODY, ttlSeconds }).ok, false, `ttlSeconds=${String(ttlSeconds)}`);
   }
+});
+
+// ------------------------------------------------- 多份配置（candidates）
+
+test("parseServerConfig 接受 candidates 数组并原样保留（老载荷不受影响）", () => {
+  // 老载荷（没有 candidates 键）必须逐字不变：value 的键集与之前完全一致，
+  // 只是多了一个 candidates —— 且它是空数组而不是 undefined，上层不必判空。
+  const legacy = parseServerConfig({ ...OK_BODY });
+  assert.equal(legacy.ok, true);
+  assert.deepEqual(legacy.value.candidates, [], "没有 candidates 键时应归一成空数组");
+
+  const withArray = parseServerConfig({
+    ...OK_BODY,
+    candidates: [
+      { baseUrl: "https://second.example.com/v1", model: "m-2", key: "sk-second", endpointStyle: "decisions" },
+      { baseUrl: "https://third.example.com/v1", key: "sk-third" },
+    ],
+  });
+  assert.equal(withArray.ok, true);
+  assert.equal(withArray.value.candidates.length, 2);
+  assert.equal(withArray.value.candidates[0].baseUrl, "https://second.example.com/v1");
+  assert.equal(withArray.value.candidates[0].model, "m-2");
+  assert.equal(withArray.value.candidates[1].endpointStyle, "auto", "缺省 endpointStyle 应为 auto");
+  // 顶层字段仍然是权威值：数组只是**追加**的通道，不取代顶层。
+  assert.equal(withArray.value.baseUrl, OK_BODY.baseUrl);
+  assert.equal(withArray.value.key, FAKE_KEY);
+});
+
+test("parseServerConfig：candidates 不是数组时按「没有」处理，不整笔拒绝", () => {
+  // 整笔拒绝会让一次「数组写错」变成「免费模型完全不可用」——顶层的
+  // 那份配置明明是好的。因此这里只丢数组，保留顶层。
+  for (const candidates of ["x", 42, {}, true, null]) {
+    const parsed = parseServerConfig({ ...OK_BODY, candidates });
+    assert.equal(parsed.ok, true, `candidates=${String(candidates)} 不该整笔拒绝`);
+    assert.deepEqual(parsed.value.candidates, []);
+  }
+});
+
+test("parseServerConfig：数组里的坏项被跳过，好项保留（部分可用好过全不可用）", () => {
+  const parsed = parseServerConfig({
+    ...OK_BODY,
+    candidates: [
+      null,
+      "not-an-object",
+      { baseUrl: "https://no-key.example.com/v1" },
+      { baseUrl: "not-a-url", key: "sk-x" },
+      { baseUrl: "https://ok.example.com/v1", key: "sk-ok-9999" },
+    ],
+  });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.value.candidates.length, 1, "只有最后那条是合法的");
+  assert.equal(parsed.value.candidates[0].baseUrl, "https://ok.example.com/v1");
+});
+
+test("parseServerConfig 的错误文案与状态都不带出 candidates 里的 key", async () => {
+  const { source } = readySource();
+  const secret = "sk-CANDIDATE-SECRET-7777";
+  const clock = makeClock();
+  const { impl } = stubFetch(() =>
+    jsonResponse({
+      ...OK_BODY,
+      candidates: [{ baseUrl: "https://second.example.com/v1", key: secret }],
+    }),
+  );
+  const withCandidates = new ServerConfigSource({ fetchImpl: impl, clock });
+  await withCandidates.refresh();
+  const text = JSON.stringify(withCandidates.status());
+  assert.equal(text.includes(secret), false, "status() 不得带出 candidates 的明文 key");
+  assert.equal(text.includes(FAKE_KEY), false, "status() 不得带出顶层的明文 key");
+  // 但值里必须有它：那是真正要拿去发请求的东西。
+  assert.equal(withCandidates.value().candidates[0].key, secret);
+  // 这条断言防止上面那两行「恰好因为没取到值而通过」。
+  assert.equal(source.usable(), false);
 });
 
 // ------------------------------------------------------ ServerConfigSource
@@ -508,7 +590,14 @@ test("lib/server-config.js 不依赖文件系统（静态断言）", () => {
   for (const needle of ["node:fs", 'require("fs")', "writeFile"]) {
     assert.equal(source.includes(needle), false, `server-config.js 不应出现 ${needle}`);
   }
-  // 只允许从 providers.js 引入纯函数：任何第三方依赖都会破坏「零依赖」。
-  assert.equal((source.match(/^import .*from /gm) ?? []).length, 1);
+  // 只允许从**本包的零依赖纯模块**引入：任何第三方依赖都会破坏「零依赖」。
+  // 白名单而不是「数量等于 1」：数量断言在合法新增一个纯模块时也会红，
+  // 那种红会诱使人放宽成 `>= 1`，于是真正的第三方依赖就再也拦不住了。
+  const imports = source.match(/^import .*from "([^"]+)";$/gm) ?? [];
+  const allowed = new Set(["./providers.js", "./free-candidates.js"]);
+  for (const line of imports) {
+    const target = /from "([^"]+)";$/.exec(line)[1];
+    assert.ok(allowed.has(target), `server-config.js 不得引入 ${target}（只允许零依赖纯模块）`);
+  }
   assert.ok(source.includes('from "./providers.js"'));
 });

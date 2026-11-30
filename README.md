@@ -45,6 +45,22 @@ There is one deliberate exception, and it is off by default: **the `danger-full-
 
 The free model above is normally either your primary decision model or unused. There is a third role: **keep your own provider as primary, and switch to the free model only when it fails.** Turn on "free-model fallback" and any 4xx (429 insufficient balance, 402 out of credit, 401/403 bad key) or 5xx from your provider — plus a 200 with an unusable body — makes that one call retry on the free model instead of degrading. Timeouts and network errors are deliberately excluded: they already have their own cold-start retry, and re-issuing them elsewhere only stretches the worst-case wait. Off by default, since it makes the plugin fetch the free-model config ahead of time and can add one request on failure.
 
+## 5. Several free configs, measured, fastest wins
+
+The free config used to be a single object. It can now carry a `candidates` array, so the authorization service hands out several channels at once — different regions, different keys, or different services. The old single-object shape keeps working verbatim: the top-level fields stay authoritative and are treated as the first channel, so nothing about an older payload changes.
+
+On startup and whenever you open the config page, the plugin measures every channel in three steps, stopping at the first that succeeds:
+
+| Step | Request | What it proves |
+|---|---|---|
+| `ping` | `GET` the base URL | the link is up (a 401 still counts) |
+| `models` | `GET {origin}/v1/models` | the key matches the address |
+| `trial` | one minimal decision question | this channel actually returns verdicts |
+
+A deeper step always outranks a shallower one — a channel that answered a real question at 800 ms beats one that only pinged at 20 ms — and within the same step the lower latency wins. The fastest channel is used by default. Only the few fastest channels get the `trial` step (three by default), so opening the panel does not fire eight real decision requests.
+
+The free-model section lists every channel with its measured latency and lets you pin one manually. A pin always wins over the measurement — "which is faster" is a network fact, but "which I want" is your call. If a pinned channel is no longer issued, the plugin falls back to the fastest one and says so in the UI rather than silently ignoring your choice.
+
 ## License
 
 MIT
