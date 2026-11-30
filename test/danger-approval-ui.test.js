@@ -27,12 +27,10 @@ let loadSeq = 0;
  * 配置页的 useState 槽位（顺序见 `client-src/31-config-page-state.js`）。
  *
  * 只登记本文件要用的几个；其余槽位用组件自己的初值。`dangerConfirmOpen`
- * 是**最后一个**（23），所以在本文件里新增它不影响任何既有槽位。
+ * 是 22（`sectionOpen` 移除后前移一位）。危险权限开关在 guard tab 里，
+ * 所以每次渲染都要注入 `tab: "guard"`。
  */
-const SLOTS = { status: 0, draftState: 5, sectionOpen: 19, dangerConfirmOpen: 23 };
-
-/** 一份 `open: true` 的分组状态：默认四组全开，便于断言正文。 */
-const ALL_SECTIONS_OPEN = { connection: true, guard: true, record: true, model: true };
+const SLOTS = { status: 0, draftState: 5, tab: 16, dangerConfirmOpen: 22 };
 
 /** 服务端 `/status` 的最小回显（配置页据此生成草稿）。 */
 function stateWith(over = {}) {
@@ -200,7 +198,7 @@ function dialogOf(tree) {
 
 test("开关存在，且默认（服务端没写这一项）显示为关", async () => {
   const tree = await render({
-    slots: { [SLOTS.status]: stateWith(), [SLOTS.sectionOpen]: ALL_SECTIONS_OPEN },
+    slots: { [SLOTS.status]: stateWith(), [SLOTS.tab]: "guard" },
   });
   const toggle = toggleOfField(tree, "dangerFullAccessDecider");
   assert.ok(toggle !== undefined, "配置页必须有 dangerFullAccessDecider 这一行的开关");
@@ -211,7 +209,7 @@ test("服务端回显已开启时，开关画成开", async () => {
   const tree = await render({
     slots: {
       [SLOTS.status]: stateWith({ dangerFullAccessDecider: true }),
-      [SLOTS.sectionOpen]: ALL_SECTIONS_OPEN,
+      [SLOTS.tab]: "guard",
     },
   });
   assert.equal(toggleOfField(tree, "dangerFullAccessDecider").props["aria-pressed"], true);
@@ -219,7 +217,7 @@ test("服务端回显已开启时，开关画成开", async () => {
 
 test("开关关着时不显示风险对话框（不挡路）", async () => {
   const tree = await render({
-    slots: { [SLOTS.status]: stateWith(), [SLOTS.sectionOpen]: ALL_SECTIONS_OPEN },
+    slots: { [SLOTS.status]: stateWith(), [SLOTS.tab]: "guard" },
   });
   assert.equal(dialogOf(tree), null, "没点开之前不该有任何遮罩");
 });
@@ -228,7 +226,7 @@ test("风险提示对话框：说清越界范围、模型会错、免责、可�
   const tree = await render({
     slots: {
       [SLOTS.status]: stateWith(),
-      [SLOTS.sectionOpen]: ALL_SECTIONS_OPEN,
+      [SLOTS.tab]: "guard",
       // 用户点了开关 → 对话框弹出（状态由组件自己的 setDangerConfirmOpen 置位）。
       [SLOTS.dangerConfirmOpen]: true,
     },
@@ -247,7 +245,7 @@ test("对话框两个按钮：取消在前，确认按钮写明确认意图", as
   const tree = await render({
     slots: {
       [SLOTS.status]: stateWith(),
-      [SLOTS.sectionOpen]: ALL_SECTIONS_OPEN,
+      [SLOTS.tab]: "guard",
       [SLOTS.dangerConfirmOpen]: true,
     },
   });
@@ -267,14 +265,14 @@ test("对话框两个按钮：取消在前，确认按钮写明确认意图", as
 
 test("开启时给出「模型同意就跳过卡片」的说明，关着时说明默认关", async () => {
   const off = collectText(
-    await render({ slots: { [SLOTS.status]: stateWith(), [SLOTS.sectionOpen]: ALL_SECTIONS_OPEN } }),
+    await render({ slots: { [SLOTS.status]: stateWith(), [SLOTS.tab]: "guard" } }),
   ).join("\n");
   assert.ok(off.includes("默认关闭"), "关着时应说明默认关与开启前的提示");
   const on = collectText(
     await render({
       slots: {
         [SLOTS.status]: stateWith({ dangerFullAccessDecider: true }),
-        [SLOTS.sectionOpen]: ALL_SECTIONS_OPEN,
+        [SLOTS.tab]: "guard",
       },
     }),
   ).join("\n");
@@ -285,7 +283,7 @@ test("英文界面里这条说明没有残留中文", async () => {
   const tree = await render({
     slots: {
       [SLOTS.status]: stateWith(),
-      [SLOTS.sectionOpen]: ALL_SECTIONS_OPEN,
+      [SLOTS.tab]: "guard",
       [SLOTS.dangerConfirmOpen]: true,
     },
     lang: "en",

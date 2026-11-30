@@ -29,8 +29,7 @@ const CJK = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/;
  * StartluxPage 的 useState 顺序（改动这个顺序时同步改这里）。
  *
  * 只列本文件要用的槽位；`slowCalls` 是**追加在末尾**的新状态（紧随
- * `dangerConfirmOpen`，理由与其它末尾状态一致：插在中间会把后面全部挪位，
- * 而 `useLang` 的槽位紧随其后）。
+ * `dangerConfirmOpen`，理由与其它末尾状态一致：插在中间会把后面全部挪位）。
  */
 const SLOTS = {
   status: 0,
@@ -39,7 +38,7 @@ const SLOTS = {
   statsFilter: 15,
   tab: 16,
   statsMeta: 17,
-  slowCalls: 24,
+  slowCalls: 23,
 };
 
 /** 服务端 /slow-calls 的载荷形状（与 lib/slow-calls.js 的 status() 一致）。 */
@@ -265,7 +264,7 @@ test("未报警 / 状态没读到时：不画图标，也不画说明", async ()
 test("配置 tab 下也照样显示图标（图标跟着「现在有事」，不跟着当前页）", async () => {
   const { nodes } = await render({
     slots: {
-      [SLOTS.tab]: "config",
+      [SLOTS.tab]: "connection",
       [SLOTS.slowCalls]: slowPayload(),
     },
   });

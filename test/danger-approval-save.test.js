@@ -36,13 +36,11 @@ let loadSeq = 0;
 /**
  * 配置页的 useState 槽位（顺序见 `client-src/31-config-page-state.js`）。
  *
- * `dangerConfirmOpen` 是最后一个（23）；渲染时注入 true 就等于「用户已经点过
- * 开关、对话框正开着」，于是可以直接取到确认按钮。
+ * `dangerConfirmOpen` 是 22（`sectionOpen` 移除后前移一位）；渲染时注入 true
+ * 就等于「用户已经点过开关、对话框正开着」，于是可以直接取到确认按钮。
+ * 危险权限开关在 guard tab 里，所以渲染时要注入 `tab: "guard"`。
  */
-const SLOTS = { status: 0, draftState: 5, sectionOpen: 19, dangerConfirmOpen: 23 };
-
-/** 四个分组全展开，否则正文是 `hidden` 的。 */
-const ALL_SECTIONS_OPEN = { connection: true, guard: true, record: true, model: true };
+const SLOTS = { status: 0, draftState: 5, tab: 16, dangerConfirmOpen: 22 };
 
 /** 服务端 `/status` 的最小回显。 */
 function stateWith(over = {}) {
@@ -223,7 +221,7 @@ test("打开开关：必须发出携带 dangerFullAccessDecider=true 的 PUT", a
   const page = await render({
     slots: {
       [SLOTS.status]: stateWith({ dangerFullAccessDecider: false }),
-      [SLOTS.sectionOpen]: ALL_SECTIONS_OPEN,
+      [SLOTS.tab]: "guard",
       [SLOTS.dangerConfirmOpen]: true,
     },
   });
@@ -246,7 +244,7 @@ test("关闭开关：同样必须发出携带 false 的 PUT（收紧也不能哑
   const page = await render({
     slots: {
       [SLOTS.status]: stateWith({ dangerFullAccessDecider: true }),
-      [SLOTS.sectionOpen]: ALL_SECTIONS_OPEN,
+      [SLOTS.tab]: "guard",
     },
   });
   try {

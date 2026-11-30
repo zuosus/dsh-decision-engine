@@ -175,7 +175,7 @@ const SLOTS = {
   tab: 16,
   statsMeta: 17,
   saveState: 18,
-  // 19 = useLang 的 state（新增，排在最后）
+  // 19 = chartsReady（sectionOpen 移除后前移到此）
 };
 
 /** 服务端状态（模拟已加载）。 */

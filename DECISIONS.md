@@ -1,6 +1,35 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-103 免费模型生效时，本地手动配置整块锁上（2026-12-01）
+
+**背景**：用户原话——「如果选择了使用免费模型，那下面的非免费模型的部分就全部都要 gray out，不能交互。这样可以避免造成误解：到底是在用免费模型还是在用用户配置的模型。」此前「使用免费模型」开着且下发值生效时，下半页的 provider / 模型 / API Key / 密钥保存位置 / 自定义 provider 编辑区 / 测试端点**照样可点、照样能落盘**，但那些值一个都不进请求。页面上同时存在两套「看起来生效」的配置，用户只能靠回忆判断此刻烧的是谁的钱。
+
+**决定**：
+
+1. **锁的条件是「真的在用」，不是「开关开着」**：`freeModelInEffect = draft.serverProvider === true && view.serverProvider?.active === true`。`active` 由服务端算（开关 × 下发值可用），因此「开关开着但拉不到下发值、已回落到本地手动配置」的那一刻**不锁**——那时本地配置正是**在用**的那一份，锁上等于让人没法修正在用的东西。三个状态各有一条用例钉住。
+2. **交互拦截落在 `disabled` 属性上，不是 `pointer-events`**：`pointer-events: none` 只挡鼠标，Tab 键仍会走进去、方向键仍能改 `<select>`、读屏器仍会把它读成可操作控件。「不能交互」必须是 `disabled`，CSS 的灰化只是让它在**视觉上**也成立。
+3. **在渲染边界递归遍历，而不是逐个控件写字面量**：新增 `localConfigBlock(items, { locked })` + `lockConfigControls(node)`，两者都住在 `lib/client.config-controls.js`（那个文件本来就是「行渲染与控件标签关联」的可编辑源，构建期嵌入 bundle）。理由是**漏一个就前功尽弃**：这一块横跨两个分片、十几个控件，以后往里面加一个新输入框必然忘了加 `disabled`——而漏掉的那个仍然可点，正是这次要消除的误导。遍历只认 `input/select/textarea/button`，所以以后加控件自动被锁。
+4. **说明跟着块走，且不被灰化**：锁定时块首插入一行 `role="status"` 的说明「使用免费模型时，下面的本地配置不生效；关掉上面的开关即可编辑」。只禁用不说话，用户会以为界面坏了；只说明不禁用，则是「说了但不拦」。CSS 用 `> *:not(.de-cfg__local-lock)` 把说明排除在灰化之外，并单独把它的 `pointer-events` 放回 `auto`——那句话是块里唯一还需要被读的东西。
+5. **用 `grayscale(1)` 而不是压透明度**：本面板配色全部来自宿主语义令牌，灰度化把「已选中/未选中」的色相差异一起收掉；只调 `opacity` 时选中态仍是彩色的，看起来像还能点。
+6. **锁的范围是「本地手动配置」这一整块，守卫行为等其它分组不受影响**：锁的是「地址与密钥从哪来」，不是「插件怎么干预我」。`启用守卫` / `真正拦截` / 人工审核比例 / 决策点三态这些与用哪个模型无关的项保持可用（有用例反向钉住）。
+7. **免费模型自己的控件保持可用**：总开关、免费模型通道选择、免费模型兜底都在锁定块**之外**。锁住用户唯一的出口会变成死路。
+
+**为什么**：
+
+- **为什么判定集中在 33 号分片、块在 35 号分片**：`freeModelInEffect` 与 `serverHint` 讲的是同一件事的两面（「现在在用谁」），放在一起才不会漂移；35 号只消费结论。跨分片共享靠显式传参（DEC-099 踩过「靠闭包刚好能看见」的坑）。
+- **为什么容器要一层 `.de-cfg__local`**：灰化一个区域和灰化十二个互不相干的行是两种说法；容器也让说明与它管的那一块在 DOM 上成为一体，`aria-disabled` 有地方可挂。
+- **为什么不用「隐藏」代替「禁用」**：隐藏会让用户以为这些设置丢了（DEC-030 的验收核心之一就是「新功能不得削弱手工路径」）；而且关掉开关后它们要立刻回到原位，隐藏/显示会跳版。禁用 + 说明才是「在这儿，但现在不作数」。
+
+**红→绿**：`test/config-free-model-lock.test.js` 8 条（生效时整块全禁用 / 说明文案 / 六类行都在块内 / 免费模型自己的控件仍可用 / 守卫行不受影响 / 自定义 provider 编辑区同锁 / 回落时可编辑 / 关闭时无锁定痕迹），`test/config-design.test.js` 新增 1 条 CSS 断言（`grayscale(1)`、`pointer-events: none`、说明行的 `pointer-events: auto`）。实现前逐条红（`找不到本地配置块`），实现后全绿；全套 **1138/1138**，`build-client --check` 与 `verify-wiring` 全绿。
+
+**踩到的坑**：
+
+1. **在共享工作区里改代码，撞上并发的 DEC-101 改动**：中途一次 `git merge` 把两边的改动搅进同一个工作副本，`lib/client-src/35-config-page-connection-items.js` 与构建产物出现冲突标记，而单测还在对着源码跑。教训是**任何代码改动先开 worktree**（AI_CODING 的既定要求），这次没做。
+2. **`.de-cfg__local` 多了一层容器，把老测试的「直接子元素」断言打穿**：`test/client-ui.test.js` 里 `connectionRow` 与「最后一项是 testEndpoint」两处都只看 `body.children`，包一层后行就找不到了。改成递归查找并**限定在连接方式分组内**——断言原本问的是「这一行属于哪一组」，不是「在第几层」。这是结构变更必须同步的正当改动，不是放松断言。
+3. **CSS 里的反引号会让构建直接失败**：`scripts/client-bundle.mjs` 把 CSS 原样嵌进模板字符串，注释里写 `` `disabled` `` 就报「含反引号或 $，无法安全嵌入」。注释里描述标识符不要用 markdown 反引号。
+
+**改动文件**：`lib/client.config-controls.js`（`lockConfigControls` / `localConfigBlock`）、`lib/client.config.css`（锁定样式）、`lib/client-src/33-config-page-actions.js`（`freeModelInEffect`）、`lib/client-src/35-config-page-connection-items.js`（包住本地配置整块）、`lib/client-src/02-i18n-config-dictionary.js`（英文译文）、`lib/client.js`（构建产物）、`test/config-free-model-lock.test.js`（新增）、`test/config-design.test.js`、`test/client-ui.test.js`、`DECISIONS.md`。
 ## DEC-102 自定义 provider 必须有可分辨的名称（2026-12-01）
 
 **背景**：用户反馈「custom 没有名称，这样会出现多个 custom 无法分辨」。根因不是没地方填名字——条目一直有 `label` 字段、编辑区也有「名称」行——而是**新建时把 label 写死成同一个常量**（`t("自定义")`）。连加三条就是三个一模一样的「自定义」按钮并排在服务提供方里，而它们的地址与密钥各不相同，用户点开哪一条只能靠猜。
@@ -66,6 +95,32 @@
 - **Playwright 真实渲染复核**（临时 harness，验完即删）：用同一个 loader 协议把 `lib/client.js` 加载进 Chromium，配一个把元素树变成真实 DOM 的极简 react 实现 + 站点自己的 CSS，注入「两条自定义条目 + 选中第二条」的状态后截图。确认：provider grid 画出 13 个按钮（10 内置 + 公司网关 + 备用中转 + 「＋ 自定义」）、编辑区 8 行（名称 / Base URL / 端点风格 / 附加请求头 / 密钥变量名 / 模型 / API Key / 删除）全部按顺序出现、各控件回显的是**该条目自己的值**（`m-2` / `GW2_KEY` / `systemone`）、生效端点显示为 `https://gw2.example.com/v1/systemone` 并标注已验证、页面无 JS 错误、无溢出（高度 2223px）。这一步抓到的是 SSR 桩测不出的问题：**第一版 harness 忘了注入 status 槽位**，组件走首屏兜底画出一份空 catalog，看起来像功能坏了——「测试绿」与「真机能用」之间确实隔着这一层。
 
 **改动文件**：`lib/custom-providers.js`（新增）、`lib/providers.json`（删掉 `custom` 条目）、`lib/providers.js`（import 数据层、`setReservedProviderIds`、`resolveProvider` 认列表 id 与老 `custom`、`providerCatalog(list)` + `customCatalogEntry`）、`lib/index.js`（`DEFAULTS`/schema/白名单/`validateProviderPatch`/`validateCustomProvidersPatch`/`normalizeCustomProvidersForWrite`/`persistKeys`/`buildKeyStatus`/`statusPayload`/`/models` 判据/导出）、`lib/client-src/39-config-page-custom-providers.js`（新增；原 `39-plugin-registration.js` 顺延为 `41-plugin-registration.js`——它是关闭 factory 的最后一片，任何新的组件内代码都必须排在它之前，否则会落在 factory 之外、拿不到 `t` / `S` / `h`）、`lib/client-src/02`、`06`、`16`、`31`、`32`、`33`、`34` 与 `lib/client.js`（配置页的多 provider 管理）、`test/custom-providers.test.js`（新增）、`test/custom-providers-route.test.js`（新增）、`test/providers.test.js`、`test/protocols.test.js`、`test/save-path.test.js`、`test/client-ui.test.js`、`test/config-design.test.js`、`scripts/verify-wiring.mjs`、`config.example.yml`、`README.md`、`README.zh.md`、`docs/custom-providers-contract.md`（新增）、`DECISIONS.md`。
+
+## DEC-104 配置页四个分组升级为一级 tab：五个平级 tab（2026-12-01）
+
+**背景**：用户原话——「插件配置页面，将 config 下面的4个项目都变成 tabs，去掉原来的 config。也就是变成5个 tabs。这样更容易看明白。」
+
+**决定**：
+
+1. **去掉聚合的「配置」tab**，把原来藏在它里面的四个可折叠分组提升为**一级 tab**：连接方式 / 守卫行为 / 记录与展示 / 模型与统计，与「统计与对比」并排，共 **5 个 tab**。`tab` 状态从 `config|stats` 变为 `connection|guard|record|model|stats`，默认 `connection`（第一次进来最可能要动的一组）。
+2. **正文常驻，非当前组 `hidden`**：切 tab 不卸载控件，填了一半的输入不会丢（延续 DEC-051 的「折叠是 hidden 不是卸载」原则）。视觉上同时只出现一组；tab 栏本身既是导航也是分隔，不再需要分组标题行、chevron 与 localStorage 折叠记忆。
+3. **删掉 `sectionOpen` useState（原槽位 19）与 localStorage 记忆**：折叠状态是纯 UI 偏好，过去写进 `localStorage`；现在 tab 由 React 状态表达，刷新后回到默认组，不再需要第二套持久化。相应地 `readSectionOpen` / `writeSectionOpen` / `SectionIcon` / `ensureCfgSectionCss` 的调用点全部移除；测试按「第 n 个 useState」注入状态的槽位从 19 起各前移一位。
+4. **页脚保存态跟随当前正文**：四个配置 tab 各有一份页脚（保存中 / 已保存 / 失败重试），统计页是只读的，不再挂页脚。
+5. **样式**：tab 栏 `flex-wrap: wrap` 容纳五个标题；分组保留 tone 语义色竖线；移除折叠专用的 `.de-cfg__section-hd` / `-body` / `-ic` / chevron 样式，补一条通用的 `.de-settings [hidden] { display: none !important }` 兜底（flex 子项会忽略 UA 的 hidden）。
+6. **i18n**：四个 tab 标题复用原分组标题的译文（连接方式 / 守卫行为 / 记录与展示 / 模型与统计），从英文词典删除不再出现的「配置」一项。
+
+**为什么**：用户要的是「更容易看明白」——一级 tab 把「先点哪个」直接摆出来，不再要求用户先猜哪一行是可展开的。保留正文常驻是为了不牺牲草稿安全性：切 tab 与过去折叠分组一样，不会清空输入。
+
+**红→绿**：改写 `test/client-ui.test.js` 的 DEC-051 折叠契约为 5-tab 契约（5 个按钮、选中态、常驻正文、归属关系、语义色），把「折叠是 hidden 不是卸载」改写成「切 tab 是 hidden 不是卸载」，并同步所有按 useState 槽位注入的测试（`chartsReady` 20→19、`dangerConfirmOpen` 23→22、`slowCalls` 24→23）。合并 main 的 DEC-101/102/103 后全套 **1137/1137** 绿，`build-client --check` 与 `verify-wiring` 同绿。
+
+**顺带修掉的两处**：
+
+- 页脚原本被我放在正文**之前**，`client-ui` 的「页脚只保留保存状态」用例抓到了（它断言页脚排在正文之后）。改成正文之后——先看内容，再看「刚才存没存」。
+- main 的 `3569942` 在两处测试注释里把「本地配置包在 `.de-cfg__local` 里」记成 DEC-100，但 DECISIONS.md 里从没有过 DEC-100（实际是 DEC-103 引入的锁定）。既然本条占用了 104，把那两处误引用改成 DEC-103，避免以后有人照着注释去找一条不存在的决策。
+
+**Playwright 目视复核**：把真实 `lib/client.js` + 真实 CSS 渲进真 DOM（真 React 桩 + 真 `/api/decision-engine/*` fixture），逐 tab 截图确认——5 个 tab 顺序正确、正文只显示当前组、统计页无页脚、620px 窄宽下 tab 栏不溢出。期间发现两处**测试看不见**的问题：一是 `hook · trigger` 渲染成 `undefined · undefined`，查下来是我的 fixture 缺字段（服务端会下发），不是代码缺陷；二是 mini-React 桩的 `useCallback` 没做记忆化，导致 effect 依赖每帧变化、无限重渲染——桩的问题，记下来避免下次再踩。
+
+**改动文件**：`lib/client-src/04-i18n-misc-dictionary.js`、`30-config-sections-meta.js`、`31-config-page-state.js`、`33-config-page-actions.js`、`35-config-page-connection-items.js`、`39-config-page-render.js`、`lib/client.config.css`、`lib/client.js`（构建产物）、`lib/client-src/README.md`、`test/client-ui.test.js`、`test/client-i18n.test.js`、`test/danger-approval-ui.test.js`、`test/danger-approval-save.test.js`、`test/free-candidates-ui.test.js`、`test/slow-call-ui.test.js`、`DECISIONS.md`。
 
 ## DEC-099 免费模型配置改成可下发的多通道数组 + 逐条测速 + 手动选择（2026-12-01）
 

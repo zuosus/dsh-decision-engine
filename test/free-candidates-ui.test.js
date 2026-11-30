@@ -23,10 +23,7 @@ import { providerCatalog } from "../lib/providers.js";
 let loadSeq = 0;
 
 /** 与 client-ui.test.js 一致的槽位表（改 useState 顺序时同步）。 */
-const SLOTS = { status: 0, msg: 3, decisions: 11, stats: 13, statsError: 14, statsFilter: 15, tab: 16, statsMeta: 17, sectionOpen: 19 };
-
-/** 四个分组全展开：正文默认是 `hidden` 的，折叠时控件不在可交互状态。 */
-const ALL_SECTIONS_OPEN = { connection: true, guard: true, record: true, model: true };
+const SLOTS = { status: 0, msg: 3, decisions: 11, stats: 13, statsError: 14, statsFilter: 15, tab: 16, statsMeta: 17 };
 
 /** 渲染一次配置页。 */
 async function render(status, options = {}) {
@@ -431,9 +428,7 @@ test("点某条通道会发 PUT 并带上 freeModelCandidate（DEC-093 那个坑
     };
   };
   try {
-    const { tree } = await render(stateWithCandidates({}), {
-      slots: { [SLOTS.sectionOpen]: ALL_SECTIONS_OPEN },
-    });
+    const { tree } = await render(stateWithCandidates({}));
     const buttons = pressedButtons(rowOf(tree, "freeModelCandidate"));
     // 按**可见文案**（host）定位，不要用裸子串：title 里也有「模型 m-slow」，
     // 拿 "slow" 去比会命中 fast 那个按钮。

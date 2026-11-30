@@ -18,6 +18,8 @@
   padding: var(--de-space-3) !important;
 }
 .de-settings *, .de-settings *::before, .de-settings *::after { box-sizing: border-box; }
+/* Flex/grid children ignore UA [hidden]; keep it effective inside this scope. */
+.de-settings [hidden] { display: none !important; }
 .de-settings a {
   color: var(--de-muted) !important;
   text-decoration-thickness: 1px;
@@ -33,7 +35,8 @@
 }
 .de-settings__tabs {
   display: flex;
-  gap: var(--de-space-3) !important;
+  flex-wrap: wrap;
+  gap: 4px var(--de-space-3) !important;
   margin-bottom: var(--de-space-3) !important;
   border-bottom: 1px solid var(--de-border);
   border-color: var(--de-border) !important;
@@ -86,24 +89,13 @@
 .de-settings .de-slow__icon { color: var(--dsw-alias-state-warn-primary, #d9822b); }
 .de-settings .de-slow__text { margin: 4px 0 0; color: var(--de-muted); }
 .de-settings .de-cfg { display: flex; flex-direction: column; gap: 0; }
-.de-settings .de-cfg__section { display: flex; flex-direction: column; padding: var(--de-space-3) 0; }
-.de-settings .de-cfg__section:first-child { padding-top: 0; }
-.de-settings .de-cfg__section + .de-cfg__section { border-top: 1px solid var(--de-border); }
-.de-settings .de-cfg__section-hd {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: var(--de-space-2); width: 100%; margin: 0;
-  padding: var(--de-space-1) 0; border: 0; background: transparent;
-  color: var(--de-text); font: inherit; font-size: 15px;
-  font-weight: 600; text-align: left; cursor: pointer;
+/* A tab's body is the whole section now; the tab bar above is the navigation.
+ * Keep the tone line on the left so the four config tabs still read as one system. */
+.de-settings .de-cfg__section {
+  display: flex; flex-direction: column;
+  padding: var(--de-space-1) 0 0 var(--de-space-2);
+  border-left: 2px solid var(--de-border);
 }
-.de-settings .de-cfg__section-hd:hover { color: var(--de-accent); }
-.de-settings .de-cfg__section-left { display: flex; align-items: center; min-width: 0; }
-/* Titles already name these groups: coloured badges add no information. */
-.de-settings .de-cfg__section-ic { display: none; }
-.de-settings .de-cfg__section-body { display: flex; flex-direction: column; padding-top: var(--de-space-2); }
-.de-settings .de-cfg__section-body[hidden] { display: none; }
-.de-settings .de-cfg__chevron { color: var(--de-muted); transition: transform var(--de-transition); }
-.de-settings .de-cfg__chevron--open { transform: rotate(90deg); }
 .de-settings .de-cfg__row {
   display: grid !important;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -223,11 +215,11 @@
 }
 .de-settings input[aria-invalid="true"] { border-color: var(--dsw-alias-state-error-primary, Mark) !important; }
 .de-settings button { cursor: pointer; transition: color var(--de-transition), background-color var(--de-transition); }
-.de-settings button:not(.de-cfg__section-hd):not([aria-pressed]):not(.de-settings__tabs button) {
+.de-settings button:not([aria-pressed]):not(.de-settings__tabs button) {
   min-height: 32px; border-color: var(--de-border) !important;
   background: transparent !important; color: var(--de-text) !important;
 }
-.de-settings button:not(.de-cfg__section-hd):not([aria-pressed]):hover { background: var(--de-surface) !important; }
+.de-settings button:not([aria-pressed]):hover { background: var(--de-surface) !important; }
 .de-settings button:disabled { opacity: .5; cursor: not-allowed; }
 .de-settings :is(button, input, select, textarea, a):focus-visible {
   outline: 2px solid var(--de-accent); outline-offset: 3px;
@@ -468,4 +460,44 @@
 
 @media (prefers-reduced-motion: reduce) {
   .de-settings *, .de-settings *::before, .de-settings *::after { transition: none !important; animation: none !important; }
+}
+
+/* 本地手动配置整块（DEC-103）
+ *
+ * 打开「使用免费模型」且下发值生效时，这一整块不参与任何请求：真正打的是
+ * 服务端下发的那条通道。灰化 + 禁用同时在，是为了让「现在到底在用谁」
+ * 只有一个答案：
+ *   - pointer-events: none 只挡鼠标，键盘 Tab 仍会走进去、读屏器仍会把它
+ *     读成可操作控件——所以交互拦截在渲染时给的是 disabled（见
+ *     lockConfigControls），这里只是让「不可用」在视觉上成立；
+ *   - 说明行**不**灰化（下方 :not() 排除），它是那一块里唯一需要被读的
+ *     东西，跟灰字一起沉下去就等于没写。
+ *
+ * 用 grayscale(1) 而不是调透明度硬压：本面板的配色全部来自宿主语义令牌，
+ * 灰度化能把「已选中/未选中」的色相差异一起收掉，而 opacity 单独用时
+ * 选中态仍是彩色的，看起来像还能点。 */
+.de-settings .de-cfg__local {
+  display: flex; flex-direction: column;
+  border-radius: var(--de-radius);
+}
+.de-settings .de-cfg__local--locked {
+  pointer-events: none;
+  cursor: default;
+}
+.de-settings .de-cfg__local--locked > *:not(.de-cfg__local-lock) {
+  opacity: .45;
+  filter: grayscale(1);
+}
+/* 锁定说明：贴在块首、带着左侧强调线，读起来是「这一块的注脚」而不是
+ * 另一行正文。父级的 pointer-events 被关掉后要单独放回来：那句话是块里
+ * 唯一还需要被读的东西，连文本都选不了就等于不让核实。 */
+.de-settings .de-cfg__local--locked .de-cfg__local-lock { pointer-events: auto; }
+.de-settings .de-cfg__local-lock {
+  margin: 0 0 var(--de-space-1);
+  padding: var(--de-space-1) var(--de-space-2);
+  border-left: 2px solid var(--de-accent);
+  border-radius: 0 var(--de-radius) var(--de-radius) 0;
+  background: var(--de-surface);
+  color: var(--de-muted);
+  font-size: 12px; line-height: 1.6;
 }

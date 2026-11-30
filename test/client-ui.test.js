@@ -49,6 +49,8 @@ let loadSeq = 0;
  *   7 storageDraft  8 providerError 9 models     10 modelsState
  *   11 decisions    12 pointsDraft  13 stats     14 statsError
  *   15 statsFilter  16 tab          17 statsMeta    18 saveState
+ *   19 chartsReady  20 hiddenPoints 21 trendReadout 22 dangerConfirmOpen 23 slowCalls
+ *   （sectionOpen 已移除；原本 19 之后的槽位依次前移一位）
  *
  * 槽位对错了的表现很具体：比如把统计结果注到 `tab` 上，配置页会照常渲染
  * 而统计页不出来——测试会失败，而不是静默通过。
@@ -1917,19 +1919,17 @@ function blockAt(at, label) {
 }
 
 // ===========================================================================
-// 配置页的分组折叠（DEC-051）
+// 配置页的五个 tab（原 DEC-051 分组升级为一级 tab）
 // ===========================================================================
 //
-// DEC-037 的「一条长表单 + 三条分隔线」被换成**四个可展开的分组**（样式参考
-// `@xbzbing/dsh-git-panel` 的插件配置页）。这一组用例钉的是**结构契约**：
+// 原「配置」大 tab 里的四个可折叠分组现在是四个**一级 tab**，与「统计与对比」
+// 并排。这一组用例钉的是新的结构契约：
 //
-//   - 四个分组按固定顺序出现，标题分别是 连接方式 / 守卫行为 / 记录与展示 /
-//     模型与统计；每个标题都是**按钮**，且带 `aria-expanded` / `aria-controls`；
-//   - 每个分组的正文装在自己的 `section-body` 里，**折叠时仍在树里**（只是
-//     `hidden`）——卸载会让控件草稿值丢失，那是另一个事故；
-//   - 每一项都归属正确的那一组：断言「这一项在哪个 body 下」，而不是
-//     「页面上有这个字」；
-//   - 旧的 `divider-N` 节点必须**全部消失**：分组标题就是新的分隔。
+//   - tab 栏恰好五个按钮，顺序固定：连接方式 / 守卫行为 / 记录与展示 /
+//     模型与统计 / 统计与对比；
+//   - 选中态只由 `aria-current="page"` 表达，点按钮走 setTab；
+//   - 四组正文都挂在树里，只有非当前组带 `hidden`（切 tab 不丢草稿）；
+//   - 每一组的内容仍归属正确的那一组（不是「页面上随便有这个字」）。
 
 /** 递归收集某个节点的全部后代文本。 */
 function textsOf(node, out = []) {
@@ -1963,89 +1963,66 @@ function sectionsOf(tree) {
   return found;
 }
 
-/** 取一个分组里的标题按钮（`aria-controls` 指向它自己的 body）。 */
-function headerOf(section) {
-  return (section.children ?? []).find(
-    (child) => child?.type === "button" && typeof child.props?.["aria-controls"] === "string",
-  );
-}
-
-/** 取一个分组的正文容器。 */
+/** 新版：section 自身就是正文容器（没有内部 section-body / 折叠标题）。 */
 function bodyOf(section) {
-  const header = headerOf(section);
-  const id = header?.props?.["aria-controls"];
-  return (section.children ?? []).find(
-    (child) => child?.type === "div" && child.props?.id === id,
-  );
+  return section;
 }
 
-test("配置页分成四个可折叠分组，顺序与标题固定（DEC-051）", async () => {
-  const { tree } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
-  const sections = sectionsOf(tree);
-  assert.equal(sections.length, 4, `应有 4 个分组，实际 ${sections.length}`);
+/** tab 栏里的五个按钮。 */
+function tabButtons(tree) {
+  const bar = findNode(tree, (node) => node.props?.key === "tabs");
+  assert.ok(bar !== undefined, "找不到 tab 栏");
+  return (bar.children ?? []).filter((child) => child?.type === "button");
+}
 
-  const EXPECTED = [
-    ["connection", "连接方式", "business"],
-    ["guard", "守卫行为", "warn"],
-    ["record", "记录与展示", "success"],
-    ["model", "模型与统计", "neutral"],
-  ];
-  sections.forEach((section, index) => {
-    const [id, title, tone] = EXPECTED[index];
-    assert.equal(section.props?.["data-section"], id, `第 ${index + 1} 个分组的 id 应为 ${id}`);
-    const header = headerOf(section);
-    assert.ok(header !== undefined, `分组 ${id} 缺少标题按钮`);
+const TAB_CONTRACT = [
+  ["connection", "连接方式"],
+  ["guard", "守卫行为"],
+  ["record", "记录与展示"],
+  ["model", "模型与统计"],
+  ["stats", "统计与对比"],
+];
+
+test("配置页顶层是五个 tab：四组加统计，顺序与标题固定", async () => {
+  const { tree } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
+  const buttons = tabButtons(tree);
+  assert.equal(buttons.length, 5, `应有 5 个 tab，实际 ${buttons.length}`);
+  buttons.forEach((button, index) => {
+    const [id, label] = TAB_CONTRACT[index];
+    assert.equal(button.props.key, id, `第 ${index + 1} 个 tab 的 key 应为 ${id}`);
     assert.ok(
-      textsOf(header).join("").includes(title),
-      `分组 ${id} 的标题应含「${title}」，实际：${textsOf(header).join("")}`,
-    );
-    assert.ok(
-      header.props.className.includes(`de-cfg__section--${tone}`) === false,
-      // 语义色挂在 section 上（正文竖线要继承它），标题只带自己的图标色。
-      `分组 ${id} 的 section 应带 ${tone} 色调`,
-    );
-    assert.ok(
-      String(section.props.className).includes(`de-cfg__section--${tone}`),
-      `分组 ${id} 的 section 应带 --${tone}`,
+      textsOf(button).join("").includes(label),
+      `第 ${index + 1} 个 tab 标题应为「${label}」，实际：${textsOf(button).join("")}`,
     );
   });
 });
 
-test("每个分组标题是带 aria-expanded / aria-controls 的按钮（可点可折叠）", async () => {
-  const { tree } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
-  const sections = sectionsOf(tree);
-  for (const section of sections) {
-    const id = section.props["data-section"];
-    const header = headerOf(section);
-    assert.equal(header.type, "button", `分组 ${id} 的标题应是 <button>`);
-    assert.ok(
-      ["true", "false"].includes(header.props["aria-expanded"]),
-      `分组 ${id} 的标题应带 aria-expanded`,
-    );
-    const body = bodyOf(section);
-    assert.ok(body !== undefined, `分组 ${id} 缺少与 aria-controls 对应的正文容器`);
-    assert.equal(body.props.id, header.props["aria-controls"], `分组 ${id} 的 aria-controls 应指向自己的正文`);
-    // 折叠是 `hidden`，不是卸载：卸载会丢控件草稿（例如填了一半的 base URL）。
-    assert.equal(
-      body.props.hidden === true,
-      header.props["aria-expanded"] === "false",
-      `分组 ${id} 的 hidden 状态应与 aria-expanded 一致`,
-    );
+test("tab 选中态只由 aria-current=page 表达，点击走 setTab", async () => {
+  const { tree } = await render(stateWith({}), {
+    slots: { [SLOTS.decisions]: decisionsFixture, [SLOTS.tab]: "guard" },
+  });
+  const buttons = tabButtons(tree);
+  const current = buttons.filter((button) => button.props["aria-current"] === "page");
+  assert.equal(current.length, 1, "恰好一个 tab 处于选中态");
+  assert.equal(current[0].props.key, "guard", "选中的应是注入的 guard tab");
+  for (const button of buttons) {
+    assert.equal(typeof button.props.onClick, "function", `${button.props.key} tab 应可点击`);
   }
 });
 
-test("默认只展开第一组（连接方式），其余收起（DEC-051）", async () => {
+test("默认只显示第一组（连接方式）：其余三组在树里但 hidden（切 tab 不丢草稿）", async () => {
   const { tree } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
   const sections = sectionsOf(tree);
-  const states = sections.map((section) => [
-    section.props["data-section"],
-    headerOf(section).props["aria-expanded"],
-  ]);
-  assert.deepEqual(
-    states,
-    [["connection", "true"], ["guard", "false"], ["record", "false"], ["model", "false"]],
-    "首次访问应只展开「连接方式」——它是唯一回答「连到哪」的一组；其余设一次就忘",
-  );
+  assert.equal(sections.length, 4, `应有 4 个配置分组正文，实际 ${sections.length}`);
+  for (const section of sections) {
+    const id = section.props["data-section"];
+    assert.equal(
+      section.props.hidden === true,
+      id !== "connection",
+      `${id} 的 hidden 状态应与当前 tab 一致`,
+    );
+    assert.ok((section.children ?? []).length > 0, `${id} 的正文不该是空壳`);
+  }
 });
 
 test("每一项都归属正确的那一组（断言父子关系，不是「页面上有这个字」）", async () => {
@@ -2053,8 +2030,6 @@ test("每一项都归属正确的那一组（断言父子关系，不是「页�
   const sections = sectionsOf(tree);
   const byId = new Map(sections.map((section) => [section.props["data-section"], section]));
 
-  // 每一组**至少**要有这些项出现在它的正文里。用文本判断归属，
-  // 因为 row() 的标题藏在 `rowText > rowTitle` 两层里。
   const EXPECTED = {
     connection: ["使用免费模型", "服务提供方", "模型", "API Key", "生效端点", "密钥保存位置"],
     guard: ["启用守卫", "真正拦截", "人工审核比例", "决策模型参与点"],
@@ -2071,7 +2046,6 @@ test("每一项都归属正确的那一组（断言父子关系，不是「页�
     }
   }
 
-  // 反向：某项**不该**出现在别的组里（防止「两项都写上、反正都在页面上」）。
   const CROSS = [
     ["启用守卫", "connection"],
     ["思考模式", "connection"],
@@ -2083,14 +2057,14 @@ test("每一项都归属正确的那一组（断言父子关系，不是「页�
     assert.equal(
       bodyText.includes(label),
       false,
-      `「${label}」不该出现在分组「${wrongId}」里`,
+      `「${label}」不该出现在「${wrongId}」组里`,
     );
   }
 });
 
-test("测试端点、状态信息与诊断结果都在连接方式分组，页脚只保留保存状态（DEC-051）", async () => {
+test("测试端点、状态信息与诊断结果都在连接方式 tab，页脚只保留保存状态（DEC-104）", async () => {
   // msg 槽注入的是点过「测试端点」之后 runTest 写入的结果，
-  // 钉住的是「结果显示在哪」，不是测试逻辑本身。
+  // 钉住的是「结果显示在哪」，不是测试逻辑本身。DEC-104 起连接方式是一级 tab。
   const { tree } = await render(stateWith({}), {
     slots: {
       [SLOTS.decisions]: decisionsFixture,
@@ -2100,9 +2074,19 @@ test("测试端点、状态信息与诊断结果都在连接方式分组，页�
   const sections = sectionsOf(tree);
   const byId = new Map(sections.map((section) => [section.props["data-section"], section]));
   const connectionBody = bodyOf(byId.get("connection"));
-  const connectionRows = (connectionBody.children ?? []).filter(
-    (child) => child?.type === "div" && typeof child.props?.["data-field"] === "string",
-  );
+  // 递归收集（DEC-103：本地配置那一段包在 `.de-cfg__local` 里），顺序保持
+  // 文档顺序——这条断言问的是「最后一项是谁」，不是「在第几层」。
+  const connectionRows = [];
+  const collectRows = (node) => {
+    if (node === null || node === undefined || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      node.forEach(collectRows);
+      return;
+    }
+    if (node.type === "div" && typeof node.props?.["data-field"] === "string") connectionRows.push(node);
+    (node.children ?? []).forEach(collectRows);
+  };
+  collectRows(connectionBody);
   assert.ok(connectionRows.length > 0, "连接方式分组里没有配置项");
   assert.equal(
     connectionRows.at(-1)?.props?.["data-field"],
@@ -2121,17 +2105,20 @@ test("测试端点、状态信息与诊断结果都在连接方式分组，页�
   assert.ok(connectionText.includes("端点连通 ✅"), "测试结果应显示在连接方式分组里");
 
   // 页脚只回答「刚才存没存」。
-  const container = findNode(tree, (node) => node.type === "div" && node.props?.className === "de-cfg");
-  assert.ok(container !== null, "没找到 .de-cfg 容器");
-  const kids = (container.children ?? []).filter((child) => child !== null && child !== undefined);
-  const lastSectionAt = kids.findLastIndex((child) => child?.type === "section");
-  const footerAt = kids.findIndex(
+  //
+  // DEC-104 起正文与页脚是**根容器下并列的两个兄弟**：`.de-cfg` 装四个 tab
+  // 的正文，页脚是它之后的独立一行（四个配置 tab 共用同一份页脚）。
+  const rootKids = (tree.children ?? []).filter((child) => child !== null && child !== undefined);
+  const bodiesAt = rootKids.findIndex(
+    (child) => child?.type === "div" && child.props?.className === "de-cfg",
+  );
+  const footerAt = rootKids.findIndex(
     (child) => child?.type === "div" && child.props?.className === "de-cfg__footer",
   );
-  assert.ok(lastSectionAt >= 0, "没找到分组");
+  assert.ok(bodiesAt >= 0, "没找到 .de-cfg 正文容器");
   assert.ok(footerAt >= 0, "没找到页脚容器");
-  assert.ok(footerAt > lastSectionAt, "页脚应排在所有分组之后");
-  const footerText = textsOf(kids[footerAt]).join("\n");
+  assert.ok(footerAt > bodiesAt, "页脚应排在正文之后");
+  const footerText = textsOf(rootKids[footerAt]).join("\n");
   assert.ok(footerText.includes("改动即保存"), "页脚应有保存状态");
   assert.equal(footerText.includes("测试端点"), false, "测试端点不应仍在页脚里");
   assert.equal(footerText.includes("超时"), false, "状态信息不应留在页脚里");
@@ -2145,12 +2132,13 @@ function connectionRow(tree, field) {
   const sections = sectionsOf(tree);
   const byId = new Map(sections.map((section) => [section.props["data-section"], section]));
   const body = bodyOf(byId.get("connection"));
-  return (body.children ?? []).find(
-    (child) => child?.type === "div" && child.props?.["data-field"] === field,
-  );
+  // 在整组里递归找，而不是只看直接子元素：本地手动配置那些行从 DEC-103 起
+  // 包在 `.de-cfg__local` 这个区域里（整块要能一起灰掉），层级多了一层。
+  // 断言仍然限定在「连接方式分组内」，所以「这一行属于哪一组」照样钉住。
+  return findNode(body, (child) => child?.type === "div" && child.props?.["data-field"] === field);
 }
 
-test("已配置 key 的 provider 在连接方式分组里显示删除配置按钮（DEC-080）", async () => {
+test("已配置 key 的 provider 在连接方式 tab 里显示删除配置按钮（DEC-080）", async () => {
   // 服务端下发的 keyStatus 是界面判断「这个 provider 有没有 key」的唯一依据：
   // 明文不回传，按钮不能靠 key 输入框的内容显示。
   const { tree } = await render(stateWith({}), {
@@ -2196,9 +2184,10 @@ test("未配置 key 的 provider 不显示删除配置按钮（DEC-080）", asyn
     }),
     { slots: { [SLOTS.decisions]: decisionsFixture } },
   );
+  // `connectionRow` 用 findNode 递归找，未命中时返回 null（不是 undefined）。
   assert.equal(
     connectionRow(tree, "deleteKey"),
-    undefined,
+    null,
     "未配置 key 时不应出现删除配置行——删一个不存在的东西只会让人困惑",
   );
 });
@@ -2240,72 +2229,24 @@ test("点删除配置先确认，确认后发 DELETE /config/key 并带回 provi
   }
 });
 
-test("分组展开状态记在 localStorage，刷新后不弹回（DEC-051）", async () => {
-  // 用户把「守卫行为」展开、把「连接方式」收起，下次打开面板应当保持那次选择。
-  // 这条防的是「状态只活在内存里」：刷新一次全部复位，等于每次都要重新折叠。
-  //
-  // 做法：起一个带 localStorage 的最小环境，把 bundle 的纯函数从 `i18n`
-  // 探针上取出来直接调——不必真的跑一次浏览器重渲染。
-  const { i18n } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
-  assert.equal(typeof i18n.readSectionOpen, "function", "readSectionOpen 应挂在 i18n 探针上");
-  assert.equal(typeof i18n.writeSectionOpen, "function", "writeSectionOpen 应挂在 i18n 探针上");
-
-  // 没有 localStorage 时回落到默认值：只展开「连接方式」。
-  assert.deepEqual(i18n.readSectionOpen(), {
-    connection: true,
-    guard: false,
-    record: false,
-    model: false,
-  });
-
-  // 有 localStorage 时按存下来的值还原。
-  const store = {};
-  globalThis.localStorage = {
-    getItem: (key) => (key in store ? store[key] : null),
-    setItem: (key, value) => { store[key] = String(value); },
-  };
-  try {
-    i18n.writeSectionOpen({ connection: false, guard: true, record: false, model: true });
-    assert.deepEqual(i18n.readSectionOpen(), {
-      connection: false,
-      guard: true,
-      record: false,
-      model: true,
-    });
-    // 坏数据（手工改坏 / 别的版本写的）不能让页面崩：退回默认值。
-    store[i18n.SECTION_OPEN_KEY] = "{not json";
-    assert.deepEqual(i18n.readSectionOpen(), {
-      connection: true,
-      guard: false,
-      record: false,
-      model: false,
-    });
-  } finally {
-    delete globalThis.localStorage;
-  }
-});
-
-test("折叠是 hidden 而不是卸载：控件草稿不会因为收起分组而丢（DEC-051）", async () => {
+test("切 tab 是 hidden 而不是卸载：控件草稿不会因为换组而丢（DEC-104）", async () => {
   const { tree } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
   const sections = sectionsOf(tree);
-  // 收起的组里，正文必须仍是一个**有内容的**节点，只是 props.hidden = true。
+  // 非当前 tab 的正文必须仍是一个**有内容的**节点，只是 props.hidden = true。
   // 卸载会让 base URL 填到一半时一切归零（真实事故：切 tab 后草稿消失）。
-  const collapsed = sections.filter((section) => headerOf(section).props["aria-expanded"] === "false");
-  assert.ok(collapsed.length > 0, "默认应有收起的组");
-  for (const section of collapsed) {
-    const body = bodyOf(section);
-    assert.ok(body !== undefined, `${section.props["data-section"]} 的正文容器应仍在树里`);
-    assert.equal(body.props.hidden, true, "收起时应 hidden");
-    assert.ok((body.children ?? []).length > 0, "正文内容应保留（不是空壳）");
+  const hidden = sections.filter((section) => section.props.hidden === true);
+  assert.ok(hidden.length > 0, "默认应有隐藏的组（其余四个 tab）");
+  for (const section of hidden) {
+    const id = section.props["data-section"];
+    assert.ok((section.children ?? []).length > 0, `${id} 的正文内容应保留（不是空壳）`);
   }
-  // 展开的组不能 hidden。
+  // 当前 tab 的正文不能 hidden。
   for (const section of sections) {
-    if (headerOf(section).props["aria-expanded"] === "true") {
-      assert.notEqual(bodyOf(section).props.hidden, true, "展开的组不该 hidden");
+    if (section.props.hidden !== true) {
+      assert.ok((section.children ?? []).length > 0, "当前 tab 的正文不该是空壳");
     }
   }
 });
-
 const EXPECTED_TONE = {
   connection: "business",
   guard: "warn",
@@ -2313,35 +2254,13 @@ const EXPECTED_TONE = {
   model: "neutral",
 };
 
-test("每个分组标题带语义色图标与 chevron，且图标与色块同色（DEC-051）", async () => {
+test("每个分组带语义色调，四类颜色各不相同", async () => {
   const { tree } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
   for (const section of sectionsOf(tree)) {
     const id = section.props["data-section"];
-    const header = headerOf(section);
-    // 图标是 `<SectionIcon>` 组件元素：桩不会执行子组件，所以这里比对
-    // 「元素类型是函数」+ 它的入参，再把该组件**直接调一次**验证形状。
-    const iconEl = findNode(header, (node) => typeof node.type === "function");
-    assert.ok(iconEl !== null, `分组 ${id} 缺少图标组件`);
-    assert.equal(iconEl.props.tone, EXPECTED_TONE[id], `分组 ${id} 的图标色调应与其分组一致`);
-    const svg = iconEl.type(iconEl.props);
-    assert.equal(svg.type, "svg", `分组 ${id} 的图标应渲染成 svg`);
-    assert.equal(svg.props["aria-hidden"], "true", `分组 ${id} 的图标是纯装饰，应 aria-hidden`);
-    // 图标是内联 path 画的（不依赖宿主的图标库）。
-    assert.ok((svg.children ?? []).length > 0, `分组 ${id} 的图标应有图形`);
-    const chevron = findNode(header, (node) => typeof node.props?.className === "string" && node.props.className.includes("de-cfg__chevron"));
-    assert.ok(chevron !== null, `分组 ${id} 缺少 chevron`);
-    // 两态的指示必须**可分辨**：展开加 --open 类，闭合不加。若两态都带同一个
-    // 内联 transform，chevron 就永远指同一个方向，指示等于没有。
-    const isOpen = header.props["aria-expanded"] === "true";
-    assert.equal(
-      String(chevron.props.className).includes("de-cfg__chevron--open"),
-      isOpen,
-      `分组 ${id} 的 chevron 开合态与 aria-expanded 不一致`,
-    );
-    assert.equal(
-      typeof chevron.props.style?.transform,
-      "undefined",
-      `分组 ${id} 的 chevron 不该用内联 transform——旋转由 CSS 类控制`,
+    assert.ok(
+      String(section.props.className).includes(`de-cfg__section--${EXPECTED_TONE[id]}`),
+      `分组 ${id} 应带 --${EXPECTED_TONE[id]} 色调`,
     );
   }
 });
@@ -2368,7 +2287,7 @@ test("配置页与统计页的容器不限制最大宽度（DEC-040）", async (
   // 才看得到。关键在于这一层同时是 `overflowY: auto`——CSS 规范里，一个轴不是
   // visible 时另一个轴的 visible 按 auto 处理，所以 `maxWidth` 在这里不是「留白」，
   // 而是货真价实的一条横向滚动条。这条用例防的是有人把像素上限改回来。
-  for (const tab of ["config", "stats"]) {
+  for (const tab of ["connection", "stats"]) {
     const { tree } = await render(stateWith({}), { slots: { [SLOTS.tab]: tab } });
     const style = tree.props.style ?? {};
     assert.ok(
@@ -2946,7 +2865,7 @@ test("图表：有图表模块时，走势图拿到服务端那条序列", async
     slots: {
       [SLOTS.tab]: "stats",
       [SLOTS.stats]: statsWithSeries({}),
-      20: chartsFixture,
+      19: chartsFixture,
     },
   });
   const sparklines = findAllByType(tree, "Sparkline");
@@ -2964,7 +2883,7 @@ test("图表：区间尾部有未来段时，未来点在 data 里置 null、虚
     slots: {
       [SLOTS.tab]: "stats",
       [SLOTS.stats]: statsWithSeriesFuture(2),
-      20: chartsFixture,
+      19: chartsFixture,
     },
   });
   const requests = requestsTrend(tree);
@@ -3039,7 +2958,7 @@ test("图表：区间全零（没有任何数据）时不该出现「虚线段�
     },
   });
   const { tree, text } = await render(stateWith({}), {
-    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: allZero, 20: chartsFixture },
+    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: allZero, 19: chartsFixture },
   });
   // 图确实没画出来（走的是占位那句），所以虚线说明也不该出现。
   assert.equal(
@@ -3075,7 +2994,7 @@ test("图表：没有未来段时（字段缺失 / 越界 / 非数字 / 整段�
       slots: {
         [SLOTS.tab]: "stats",
         [SLOTS.stats]: statsWithSeriesFuture(nowIndex),
-        20: chartsFixture,
+        19: chartsFixture,
       },
     });
     const requests = requestsTrend(tree);
@@ -3100,7 +3019,7 @@ test("图表：没有图表模块时统计页照常显示数字表格（降级�
     slots: {
       [SLOTS.tab]: "stats",
       [SLOTS.stats]: statsWithSeries({}),
-      20: null,
+      19: null,
     },
   });
   assert.equal(findAllByType(tree, "Sparkline").length, 0, "没模块时不该渲染图表");
@@ -3118,7 +3037,7 @@ test("图表：裁决构成条只在有裁决时出现，且不含「未裁决�
     outcomes: { allow: 10, ask: 3, reject: 2, none: 5, decided: 15, byPoint: [], otherVerdicts: [], otherVerdictCount: 0 },
   });
   const { tree } = await render(stateWith({}), {
-    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: withDecided, 20: chartsFixture },
+    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: withDecided, 19: chartsFixture },
   });
   const bars = findAllByType(tree, "SegmentedBar");
   assert.equal(bars.length, 1, "有裁决时应渲染一条构成条");
@@ -3135,7 +3054,7 @@ test("图表：裁决构成条只在有裁决时出现，且不含「未裁决�
     outcomes: { allow: 0, ask: 0, reject: 0, none: 7, decided: 0, byPoint: [], otherVerdicts: [], otherVerdictCount: 0 },
   });
   const { tree: bare } = await render(stateWith({}), {
-    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: noneDecided, 20: chartsFixture },
+    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: noneDecided, 19: chartsFixture },
   });
   assert.equal(findAllByType(bare, "SegmentedBar").length, 0, "没有裁决时不该画构成条");
 });
@@ -3144,7 +3063,7 @@ test("图表：节省量对比只在「观察模式有数据」时画，且带�
   // 节省量是反事实数字，最容易误读。没有观察模式记录时画一条「实际=基线」
   // 的满格条，会被读成「一点没省」——所以要整块不画。
   const { tree } = await render(stateWith({}), {
-    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: statsWithSeries({}), 20: chartsFixture },
+    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: statsWithSeries({}), 19: chartsFixture },
   });
   const bullets = findAllByType(tree, "Bullet");
   assert.ok(bullets.length >= 1, "有观察模式数据时应渲染节省量对比");
@@ -3156,7 +3075,7 @@ test("图表：节省量对比只在「观察模式有数据」时画，且带�
     savings: { observeRequests: 0, totalRequests: 12, byMode: { observe: 0, enforce: 12, off: 0, unknown: 0 }, unavailable: true },
   });
   const { tree: bare } = await render(stateWith({}), {
-    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: unavailable, 20: chartsFixture },
+    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: unavailable, 19: chartsFixture },
   });
   assert.equal(findAllByType(bare, "Bullet").length, 0, "没有观察模式数据时不该画节省量对比");
 });
@@ -3183,7 +3102,7 @@ test("图表：请求次数排序条只取前 8 个组合", async () => {
     savedRatio: 0,
   }));
   const { tree } = await render(stateWith({}), {
-    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: statsWithSeries({ rows: manyRows }), 20: chartsFixture },
+    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: statsWithSeries({ rows: manyRows }), 19: chartsFixture },
   });
   // 排序条现在是自己画的行（名称 + 条 + 数值 + 占比），不再用 MiniBar：
   // 实测 MiniBar 横向模式不画标签、也不能按条上色，画出来是一排没有身份的
@@ -3211,7 +3130,7 @@ test("图表：按决策点分账画圆环，且图例与圆环同色（mc-theme
           { point: "retrieval", requests: 40, cached: 0, inputTokens: 200, outputTokens: 20, durationMs: 400, avgDurationMs: 13 },
         ],
       }),
-      20: chartsFixture,
+      19: chartsFixture,
     },
   });
 
@@ -3252,7 +3171,7 @@ test("图表：圆环下方不再加自己的一行读数（图自己会报数�
           { point: "retrieval", requests: 40, cached: 0, inputTokens: 200, outputTokens: 20, durationMs: 400, avgDurationMs: 13 },
         ],
       }),
-      20: chartsFixture,
+      19: chartsFixture,
     },
   });
 
@@ -3292,7 +3211,7 @@ test("图表：走势图下方的读数行仍然保留（只有圆环去掉了�
     slots: {
       [SLOTS.tab]: "stats",
       [SLOTS.stats]: statsWithSeries({}),
-      20: chartsFixture,
+      19: chartsFixture,
     },
   });
 
@@ -3328,7 +3247,7 @@ test("图表：圆环容器带 mc-theme，图例颜色才不会与圆环错位",
           { point: "retrieval", requests: 5, cached: 0, inputTokens: 1, outputTokens: 1, durationMs: 1, avgDurationMs: 1 },
         ],
       }),
-      20: chartsFixture,
+      19: chartsFixture,
     },
   });
   // 找到图例色块，向上确认它所在的容器链上出现过 mc-theme。
@@ -3363,7 +3282,7 @@ test("图表：圆环容器带 mc-theme，图例颜色才不会与圆环错位",
 
 test("图表：没有 byPoint 时不画圆环", async () => {
   const { tree } = await render(stateWith({}), {
-    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: statsWithSeries({ byPoint: [] }), 20: chartsFixture },
+    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: statsWithSeries({ byPoint: [] }), 19: chartsFixture },
   });
   assert.equal(findAllByType(tree, "MicroDonut").length, 0, "没有按决策点数据时不该画圆环");
 });
@@ -3383,7 +3302,7 @@ test("图表：点击图例可隐藏决策点，其余点重新归一化", async
           { point: "compaction", requests: 10, cached: 0, inputTokens: 1, outputTokens: 1, durationMs: 1, avgDurationMs: 1 },
         ],
       }),
-      20: chartsFixture,
+      19: chartsFixture,
     },
   });
 
@@ -3427,9 +3346,9 @@ test("图表：全部隐藏时给出可撤销的提示，而不是画一个空�
           { point: "authorize", requests: 10, cached: 0, inputTokens: 1, outputTokens: 1, durationMs: 1, avgDurationMs: 1 },
         ],
       }),
-      20: chartsFixture,
-      // 槽位 21 是 hiddenPoints：把所有点都标成隐藏
-      21: new Set(["authorize"]),
+      19: chartsFixture,
+      // 槽位 20 是 hiddenPoints：把所有点都标成隐藏
+      20: new Set(["authorize"]),
     },
   });
   const text = collectText(tree).join("\n");
@@ -3454,7 +3373,7 @@ test("图表：隐藏后圆环数据只含可见项，且颜色按 id 固定不�
       [SLOTS.tab]: "stats",
       [SLOTS.decisions]: decisionsFixture,
       [SLOTS.stats]: statsWithSeries(base),
-      20: chartsFixture,
+      19: chartsFixture,
     },
   });
   const allDonut = findAllByType(all.tree, "MicroDonut")[0];
@@ -3466,8 +3385,8 @@ test("图表：隐藏后圆环数据只含可见项，且颜色按 id 固定不�
       [SLOTS.tab]: "stats",
       [SLOTS.decisions]: decisionsFixture,
       [SLOTS.stats]: statsWithSeries(base),
-      20: chartsFixture,
-      21: new Set(["authorize"]),
+      19: chartsFixture,
+      20: new Set(["authorize"]),
     },
   });
   const hiddenDonut = findAllByType(hidden.tree, "MicroDonut")[0];
@@ -3500,7 +3419,7 @@ test("图表：读数元素不能塞进 chartBox 的样式参数（真机白屏�
         ],
         outcomes: { allow: 5, ask: 2, reject: 3, none: 0, decided: 10, byPoint: [], otherVerdicts: [], otherVerdictCount: 0 },
       }),
-      20: chartsFixture,
+      19: chartsFixture,
     },
   });
 
