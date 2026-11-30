@@ -469,3 +469,43 @@
 @media (prefers-reduced-motion: reduce) {
   .de-settings *, .de-settings *::before, .de-settings *::after { transition: none !important; animation: none !important; }
 }
+
+/* 本地手动配置整块（DEC-100）
+ *
+ * 打开「使用免费模型」且下发值生效时，这一整块不参与任何请求：真正打的是
+ * 服务端下发的那条通道。灰化 + 禁用同时在，是为了让「现在到底在用谁」
+ * 只有一个答案：
+ *   - pointer-events: none 只挡鼠标，键盘 Tab 仍会走进去、读屏器仍会把它
+ *     读成可操作控件——所以交互拦截在渲染时给的是 disabled（见
+ *     lockConfigControls），这里只是让「不可用」在视觉上成立；
+ *   - 说明行**不**灰化（下方 :not() 排除），它是那一块里唯一需要被读的
+ *     东西，跟灰字一起沉下去就等于没写。
+ *
+ * 用 grayscale(1) 而不是调透明度硬压：本面板的配色全部来自宿主语义令牌，
+ * 灰度化能把「已选中/未选中」的色相差异一起收掉，而 opacity 单独用时
+ * 选中态仍是彩色的，看起来像还能点。 */
+.de-settings .de-cfg__local {
+  display: flex; flex-direction: column;
+  border-radius: var(--de-radius);
+}
+.de-settings .de-cfg__local--locked {
+  pointer-events: none;
+  cursor: default;
+}
+.de-settings .de-cfg__local--locked > *:not(.de-cfg__local-lock) {
+  opacity: .45;
+  filter: grayscale(1);
+}
+/* 锁定说明：贴在块首、带着左侧强调线，读起来是「这一块的注脚」而不是
+ * 另一行正文。父级的 pointer-events 被关掉后要单独放回来：那句话是块里
+ * 唯一还需要被读的东西，连文本都选不了就等于不让核实。 */
+.de-settings .de-cfg__local--locked .de-cfg__local-lock { pointer-events: auto; }
+.de-settings .de-cfg__local-lock {
+  margin: 0 0 var(--de-space-1);
+  padding: var(--de-space-1) var(--de-space-2);
+  border-left: 2px solid var(--de-accent);
+  border-radius: 0 var(--de-radius) var(--de-radius) 0;
+  background: var(--de-surface);
+  color: var(--de-muted);
+  font-size: 12px; line-height: 1.6;
+}

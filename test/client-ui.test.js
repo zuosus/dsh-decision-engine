@@ -2055,9 +2055,19 @@ test("测试端点、状态信息与诊断结果都在连接方式分组，页�
   const sections = sectionsOf(tree);
   const byId = new Map(sections.map((section) => [section.props["data-section"], section]));
   const connectionBody = bodyOf(byId.get("connection"));
-  const connectionRows = (connectionBody.children ?? []).filter(
-    (child) => child?.type === "div" && typeof child.props?.["data-field"] === "string",
-  );
+  // 递归收集（DEC-100：本地配置那一段包在 `.de-cfg__local` 里），顺序保持
+  // 文档顺序——这条断言问的是「最后一项是谁」，不是「在第几层」。
+  const connectionRows = [];
+  const collectRows = (node) => {
+    if (node === null || node === undefined || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      node.forEach(collectRows);
+      return;
+    }
+    if (node.type === "div" && typeof node.props?.["data-field"] === "string") connectionRows.push(node);
+    (node.children ?? []).forEach(collectRows);
+  };
+  collectRows(connectionBody);
   assert.ok(connectionRows.length > 0, "连接方式分组里没有配置项");
   assert.equal(
     connectionRows.at(-1)?.props?.["data-field"],
@@ -2100,9 +2110,10 @@ function connectionRow(tree, field) {
   const sections = sectionsOf(tree);
   const byId = new Map(sections.map((section) => [section.props["data-section"], section]));
   const body = bodyOf(byId.get("connection"));
-  return (body.children ?? []).find(
-    (child) => child?.type === "div" && child.props?.["data-field"] === field,
-  );
+  // 在整组里递归找，而不是只看直接子元素：本地手动配置那些行从 DEC-100 起
+  // 包在 `.de-cfg__local` 这个区域里（整块要能一起灰掉），层级多了一层。
+  // 断言仍然限定在「连接方式分组内」，所以「这一行属于哪一组」照样钉住。
+  return findNode(body, (child) => child?.type === "div" && child.props?.["data-field"] === field);
 }
 
 test("已配置 key 的 provider 在连接方式分组里显示删除配置按钮（DEC-080）", async () => {
@@ -2151,9 +2162,10 @@ test("未配置 key 的 provider 不显示删除配置按钮（DEC-080）", asyn
     }),
     { slots: { [SLOTS.decisions]: decisionsFixture } },
   );
+  // `connectionRow` 用 findNode 递归找，未命中时返回 null（不是 undefined）。
   assert.equal(
     connectionRow(tree, "deleteKey"),
-    undefined,
+    null,
     "未配置 key 时不应出现删除配置行——删一个不存在的东西只会让人困惑",
   );
 });
