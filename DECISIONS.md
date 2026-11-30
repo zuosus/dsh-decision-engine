@@ -35,6 +35,46 @@
 5. **Playwright 目视复核抓到一个纯逻辑测试漏掉的显示错误**：一条「测过且失败」的通道在按钮上显示成「未测速」——那等于告诉用户它只是还没轮到，而实际插件已经明确判它不可用。修成按档位回退（`failed` → 「失败」、`unknown` → 「未测速」），并补断言把「失败通道不得显示未测速」钉死。纯虚拟 DOM 的渲染测试只看「有没有那行字」，看不出两种状态被画成同一个词。
 
 **改动文件**：`lib/free-candidates.js`（新增）、`lib/free-probe.js`（新增）、`lib/server-config.js`、`lib/index.js`、`lib/client-src/34-config-page-free-channels.js`（新增）、`lib/client-src/15/16/32-config-page-*.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client-src/35-config-page-connection-items.js`（原 34）、`lib/client-src/36..40`（原 35..39，仅重命名）、`lib/client.js`（构建产物）、`test/free-candidates.test.js`、`test/free-probe.test.js`、`test/free-candidates-route.test.js`、`test/free-candidates-ui.test.js`、`test/server-config.test.js`、`scripts/verify-wiring.mjs`、`config.example.yml`、`README.md`、`README.zh.md`、`lib/client-src/README.md`、`DECISIONS.md`。
+## DEC-101 自定义 provider 从「只有一格」改成「无限多条」（2026-12-01）
+
+**背景**：用户要求「目前只能配置一个 custom；应该允许无限多个 custom」。此前 `lib/providers.json` 里有一条 `custom` 预设，地址/端点风格/请求头/变量名/模型固定为五个顶层字段（`customBaseUrl` / `customEndpointStyle` / `customHeaders` / `customApiKeyEnv` / `customModel` / `customApiKey`）。一家服务一格——想同时接「公司网关」与「备用中转」，只能改源码或来回手改地址。DEC-074 当时明确把「多家自定义」列为「值得单独设计一次」，这就是那一次。
+
+**决定**：
+
+1. **存储形态：`config.yml` 里一个新键 `customProviders`，值是 JSON 数组字符串**。条目字段 `{ id, label, baseUrl, endpointStyle, headers, apiKeyEnv, model, apiKey? }`。选 JSON 字符串而不是 `z.array(...)`：本插件的配置读取器是极简 YAML 子集（只认标量与 `[a, b]` 字符串数组），读不出嵌套对象数组；而 JSON 字符串既能手写、又能被面板原样回显与整份替换。代价是手写时要整段用单引号包住，已在 `config.example.yml` 里写明并给了可直接粘贴的示例。
+2. **数据层单独一个文件 `lib/custom-providers.js`**（零 I/O、零宿主依赖）：`parseCustomProviders` / `normalizeCustomProvider` / `serializeCustomProviders` / `deriveCustomProviderId` / `customProviderList` / `resolveCustomProvider` / `customProviderViews`。`providers.js` 只保留「请求怎么构造」，并通过 `setReservedProviderIds()` 把内置 id 清单注进去——反向 import 会形成 ESM 循环引用。
+3. **`custom` 不再是内置预设**：从 `providers.json` 删掉，`PROVIDER_IDS` 变成 10 家，`tokenhub` 收尾。自定义条目由 `providerCatalog(list)` 追加在末尾，带 `userDefined: true`，且 `keyField` / `modelField` / `keyEnvField` 一律是**空串**——这三个名字的语义是「config.yml 的顶层键」，而自定义条目的模型与密钥住在列表里；编一个字段名会让界面把值写进一个谁也不会读的位置。
+4. **老配置零行为变化**：列表为空且 `customBaseUrl` 非空时，在**内存里**合成一条 `id: "custom"` 的条目，`provider: custom` 继续解析到它。老字段**不删不写**（配置里可能有明文 key，删错一次就要用户重填）。用户下一次在界面上保存时，整份列表才真正写进 `customProviders`。
+5. **历史密钥变量名必须保住**：迁移条目的 `apiKeyEnv` 回落 `DECISION_ENGINE_CUSTOM_KEY`（那个常量以前住在 `providers.json` 的 `custom` 条目里），而不是按 id 推导成 `CUSTOM_API_KEY`。换名字会让升级表现为「我的 key 不见了」，而守卫是 fail-open 的，症状只是「配了没反应」。
+6. **密钥通道：`customProviderKeys`（`entryId → 明文`）**，只在保存那一步使用，不落进 `config.yml`。`keyStorage: credentials`（默认）时按条目自己的 `apiKeyEnv` 写进 `~/.dsh/.credentials.yaml`，并从列表里剥离明文；`keyStorage: config` 时才写进条目自己的 `apiKey` 字段。`/status` 的 `customProviders` 永远不含明文，只有 `keyConfigured` 与末四位。
+7. **坏数据不抛错、不丢弃**：整份 JSON 解析失败 → 空列表 + 原因；单条不合法（id 非法、地址写错、id 撞名）→ 留在列表里标 `valid: false` 并带原因。丢弃的后果是「用户看不到它、也没地方改好它」，只能去手改 yml。但**写入路径**是另一回事：`validateCustomProvidersPatch` 在落盘前拒绝坏数据并指出是第几条——用户刚编辑过它，此时报错比事后找一个红字更容易定位。
+8. **校验放宽到「内置 id 或列表里的 id」**：`validateProviderPatch` 的可选集合由 `[...PROVIDER_IDS, ...customProviderIds(merged)]` 组成，且判的是**合并后**的列表——「新增一条并立刻选中它」是最常见的操作，只看当前配置会把它误判成「未知 provider」。
+9. **`/models` 的免过滤判据从 `preset.customizable` 改成 `provider.source === "custom"`**：自定义条目已经没有 preset 表条目，沿用旧判据会让用户自己的网关被按 StartLux 类型过滤，下拉只剩「自动」。
+
+**为什么**：
+
+- **为什么不用「用户自己的 providers.json」覆盖内置**（DEC-074 当时留的口子）：那要定义「覆盖 / 追加 / 删除」三种语义与冲突优先级，还会让「你的配置为什么和文档不符」变成常态；而用户真正要的是「多加几家、每家有地址和 key」，用一份显式列表表达最直接，也最容易在界面上增删。
+- **为什么老字段保留读取而不是直接迁移写盘**：加载期写盘意味着「读一次配置」变成「可能改一次文件」，而这个函数在每次工具调用前都会跑（靠 mtime 判断重读）。一旦迁移逻辑有 bug，坏的是用户唯一的那份配置。保留读取 + 内存合成是零风险的等价行为。
+- **为什么 `custom` 从 `providers.json` 删掉而不是留一条「自定义」预设**：留着就是两套机制并存（内置 custom + 列表），`provider: custom` 到底指哪一个会变成永久的歧义。删掉后只有一条路径：列表，其中可能包含迁移来的 `custom`。
+- **为什么单条坏数据不拒绝落盘**（读路径）而写路径要拒绝：读路径的目标是「让插件继续工作并让人看见问题」，写路径的目标是「别把刚敲坏的东西存下来」。两个目标不同，宽严也就不同。
+
+**被否决的方案**：
+
+- **`customProviders` 用 `z.array(z.object(...))`**：否决。极简 YAML 读取器读不出嵌套数组，用户手改一次就会被静默截断成空。
+- **每条自定义 provider 生成一对顶层 `xxxApiKey` / `xxxModel` 字段**（与内置预设同形）：否决。字段名要跟着 id 走，而 id 是用户随时可改的——改个名字就要迁移一批顶层键，且 `persistKeys` 的槽位表得在运行期重建。列表自带 `model` 与 `apiKey` 就不需要这些派生字段。
+- **id 放宽到任意字符串**：否决。id 会进 `config.yml` 的 JSON、统计的 `provider` 列、界面的按钮 key，一个带空格或大写的 id 在这三处都会出问题。
+- **坏条目直接丢弃**：否决，理由见上（用户既看不到也改不好）。
+
+**验证**：
+
+- `test/custom-providers.test.js`（新增 21 项，先红后绿）：坏数据四种形态都不抛、坏条目留在列表、id 与内置/server 撞名、缺省推导（`my-gw → MY_GW_API_KEY`）、`deriveCustomProviderId` 递增、老单槽迁移、序列化往返、**JSON 字符串穿过极简 YAML 读写逐字还原**、两条条目互不串台、`resolveProvider` 与 `resolveCustomProvider` 一致、catalog 追加且字段名为空。
+- `test/custom-providers-route.test.js`（新增 9 项，端到端走真实 `apply()`）：两条各自存下读回、切换选中项端点跟着换、密钥各归各的变量名且明文不落 yml、`keyStorage=config` 写进条目、**决策请求真的打到选中那条的地址**、未知 id 被拒且错误里列出可选 id、选中条目地址非法被拒、坏 JSON 被拒且原列表还在、老单槽配置升级后仍用 `DECISION_ENGINE_CUSTOM_KEY`。
+- 既有回归：`test/providers.test.js`（预设清单去掉 `custom`、字段清单同步）、`test/protocols.test.js`（收尾改成 `tokenhub`）、`test/save-path.test.js`（`customApiKey` 走老槽位）。`scripts/verify-wiring.mjs` 新增 4 项（schema 含 `customProviders`/`customProviderKeys`/`customApiKey`、内置清单里不再有 custom、数据层导出、自定义列表能解析且 catalog 字段名为空）。
+- `node --test test/`：**1068/1068 全绿**；`node scripts/build-client.mjs --check`：产物与分片同步；`node scripts/verify-wiring.mjs`：全部接线检查通过。
+- **Playwright 真实渲染复核**（临时 harness，验完即删）：用同一个 loader 协议把 `lib/client.js` 加载进 Chromium，配一个把元素树变成真实 DOM 的极简 react 实现 + 站点自己的 CSS，注入「两条自定义条目 + 选中第二条」的状态后截图。确认：provider grid 画出 13 个按钮（10 内置 + 公司网关 + 备用中转 + 「＋ 自定义」）、编辑区 8 行（名称 / Base URL / 端点风格 / 附加请求头 / 密钥变量名 / 模型 / API Key / 删除）全部按顺序出现、各控件回显的是**该条目自己的值**（`m-2` / `GW2_KEY` / `systemone`）、生效端点显示为 `https://gw2.example.com/v1/systemone` 并标注已验证、页面无 JS 错误、无溢出（高度 2223px）。这一步抓到的是 SSR 桩测不出的问题：**第一版 harness 忘了注入 status 槽位**，组件走首屏兜底画出一份空 catalog，看起来像功能坏了——「测试绿」与「真机能用」之间确实隔着这一层。
+
+**改动文件**：`lib/custom-providers.js`（新增）、`lib/providers.json`（删掉 `custom` 条目）、`lib/providers.js`（import 数据层、`setReservedProviderIds`、`resolveProvider` 认列表 id 与老 `custom`、`providerCatalog(list)` + `customCatalogEntry`）、`lib/index.js`（`DEFAULTS`/schema/白名单/`validateProviderPatch`/`validateCustomProvidersPatch`/`normalizeCustomProvidersForWrite`/`persistKeys`/`buildKeyStatus`/`statusPayload`/`/models` 判据/导出）、`lib/client-src/39-config-page-custom-providers.js`（新增；原 `39-plugin-registration.js` 顺延为 `41-plugin-registration.js`——它是关闭 factory 的最后一片，任何新的组件内代码都必须排在它之前，否则会落在 factory 之外、拿不到 `t` / `S` / `h`）、`lib/client-src/02`、`06`、`16`、`31`、`32`、`33`、`34` 与 `lib/client.js`（配置页的多 provider 管理）、`test/custom-providers.test.js`（新增）、`test/custom-providers-route.test.js`（新增）、`test/providers.test.js`、`test/protocols.test.js`、`test/save-path.test.js`、`test/client-ui.test.js`、`test/config-design.test.js`、`scripts/verify-wiring.mjs`、`config.example.yml`、`README.md`、`README.zh.md`、`docs/custom-providers-contract.md`（新增）、`DECISIONS.md`。
+
 
 ## DEC-098 所有预设 API 请求统一带 User-Agent: dsh-decision-engine/<version>（2026-11-30）
 

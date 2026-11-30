@@ -128,8 +128,10 @@ test("provider row owns its grid of labelled buttons", async () => {
   assert.ok(grid, "provider row missing de-cfg__provider-grid");
   const buttons = nodes(grid, (node) => node.type === "button" && Object.hasOwn(node.props, "aria-pressed"));
   assert.ok(buttons.length > 1, "provider grid must render one button per provider");
-  assert.ok(buttons.some((button) => text(button).includes("custom")),
-    "provider grid must preserve the custom provider button");
+  // DEC-099：内置 `custom` 预设已移除，自定义 provider 由列表提供；
+  // grid 末尾保留一个「＋ 自定义」按钮来新增它们。
+  assert.ok(buttons.some((button) => text(button).includes("自定义")),
+    "provider grid must keep the add-custom-provider button");
   const selected = buttons.find((button) => button.props["aria-pressed"] === true);
   assert.ok(selected && text(selected).includes("System One"), "default selected provider must be System One");
   for (const button of buttons) {
@@ -203,8 +205,9 @@ test("服务提供方用 grid 线框 buttons 渲染在标题与说明之间，�
 
   // 每个 provider 一个 button，选中态用 aria-pressed 表达；选中项高亮反色由 CSS 承担。
   const buttons = nodes(grid, (node) => node.type === "button" && Object.hasOwn(node.props, "aria-pressed"));
-  assert.equal(buttons.length, status.providerCatalog.length,
-    `按钮数应等于 provider 清单长度 ${status.providerCatalog.length}，实际 ${buttons.length}`);
+  // DEC-099：末尾多一个「＋ 自定义」按钮（新增自定义 provider）。
+  assert.equal(buttons.length, status.providerCatalog.length + 1,
+    `按钮数应等于 provider 清单长度 + 1（新增按钮），实际 ${buttons.length}`);
   const pressed = buttons.filter((node) => node.props["aria-pressed"] === true);
   assert.equal(pressed.length, 1, "exactly one provider button must be selected");
   assert.ok(text(pressed[0]).includes("System One"), "default selected provider must be System One");

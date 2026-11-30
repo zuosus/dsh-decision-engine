@@ -14,7 +14,7 @@ The main model spends its most expensive tokens on its cheapest judgements: may 
 
 The decision model answers exactly those questions: it reads a trimmed-down state and returns a structured verdict — allow, escalate, reroute to a cheaper model, or skip the call entirely. The cost is a fraction of the main model re-reading its own context. The clearest case is tool authorization: it replaces auto-review, which sends the full session history to the main model on every tool call — roughly 60k tokens each time.
 
-The free decision model is on by default for fresh installs; any other service exposing a decision endpoint can be plugged in instead — built-in presets, or your own base URL.
+The free decision model is on by default for fresh installs; any other service exposing a decision endpoint can be plugged in instead — built-in presets, or **any number of** custom providers you define yourself (each with its own base URL, endpoint style, headers and model).
 
 Provider definitions live in [`lib/providers.json`](./lib/providers.json): one object per provider, each with its base URL, endpoint style, key field and a `models` array listing the models that service can use (an empty array means "let the service decide"). Each entry in `models` can be a plain string or an object `{ "id": "...", "capabilities": { ... } }`. To add a preset provider, edit this file and submit a PR.
 

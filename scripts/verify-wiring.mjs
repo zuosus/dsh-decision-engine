@@ -305,9 +305,15 @@ const providerKeys = [
   // 下次回显又变回「自动」——用户会以为自己的选择没被记住。
   "freeModelCandidate",
   "baseUrl",
+  // 自定义 provider 列表（无限多条）与它们各自的密钥：这两个键是
+  // 「用户在界面上增删 provider」的唯一落盘通道，少一个就是「改完不生效」。
+  "customProviders",
+  "customProviderKeys",
+  // 老的单槽字段仍保留在 schema 里：老配置与老界面/脚本还在写它们。
   "customBaseUrl",
   "customEndpointStyle",
   "customHeaders",
+  "customApiKey",
   "keyStorage",
   // 各 provider 的三格（模型 / 显式 key / 密钥变量名）**由预设表生成**：
   // 少一个 schema 键，用户在设置页改的那一项就会静默不生效。
@@ -339,15 +345,42 @@ check(
     "decisionmodels",
     "google-decisions",
     "openai-decisions",
-    "custom",
+    "tokenhub",
   ].every((id) => (plugin.PROVIDER_IDS ?? []).includes(id)),
   `实际 ${JSON.stringify(plugin.PROVIDER_IDS)}`,
 );
 check(
-  "custom 预设仍收尾（下拉顺序 = 数组顺序）",
-  (plugin.PROVIDER_IDS ?? []).at(-1) === "custom",
-  `实际 ${JSON.stringify((plugin.PROVIDER_IDS ?? []).at(-1))}`,
+  "内置预设里不再有 custom（改由用户自定义列表提供）",
+  (plugin.PROVIDER_IDS ?? []).includes("custom") === false,
+  `实际 ${JSON.stringify(plugin.PROVIDER_IDS)}`,
 );
+check(
+  "导出 custom-providers 数据层",
+  typeof plugin.customProviderList === "function" && typeof plugin.parseCustomProviders === "function",
+  `实际 ${typeof plugin.customProviderList} / ${typeof plugin.parseCustomProviders}`,
+);
+// 自定义列表真的能解析成 provider：这是「无限多个 custom」的核心承诺。
+{
+  const customList = [
+    { id: "gw1", label: "网关一", baseUrl: "https://gw1.example.com/v1", endpointStyle: "auto", headers: "", apiKeyEnv: "GW1_KEY", model: "m-1" },
+    { id: "gw2", label: "网关二", baseUrl: "https://gw2.example.com/v1", endpointStyle: "systemone", headers: "", apiKeyEnv: "GW2_KEY", model: "m-2" },
+  ];
+  const withCustom = { ...defaults, provider: "gw1", customProviders: JSON.stringify(customList) };
+  const resolved = plugin.resolveProvider(withCustom);
+  check(
+    "自定义列表里的 provider 能被解析（两条都独立）",
+    resolved.id === "gw1" && resolved.endpoint === "https://gw1.example.com/v1/decisions",
+    `实际 ${resolved.id} → ${resolved.endpoint}`,
+  );
+  const catalogWithCustom = plugin.providerCatalog(plugin.customProviderList(withCustom));
+  check(
+    "providerCatalog 追加自定义条目且不带配置字段名",
+    catalogWithCustom.length === (plugin.PROVIDER_IDS ?? []).length + 2 &&
+      catalogWithCustom.filter((item) => item.userDefined === true).length === 2 &&
+      catalogWithCustom.filter((item) => item.userDefined === true).every((item) => item.keyField === "" && item.modelField === ""),
+    `实际 ${catalogWithCustom.filter((item) => item.userDefined === true).map((item) => `${item.id}:${item.keyField}`).join(", ")}`,
+  );
+}
 check("默认 provider 保持 systemone（升级不改变行为）", defaults.provider === "systemone", `实际 ${defaults.provider}`);
 
 // 用真实 schema 默认值解析一次：内置 provider 必须给出可请求的端点。

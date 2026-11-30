@@ -70,8 +70,10 @@ mode: shadow
 #   openai-decisions  内置。OpenAI Decisions API
 #                     https://api.openai.com/v1/decisions，模型 gpt-6-luna，
 #                     Bearer 鉴权（官方 REST 只支持这一个模型）
-#   custom            自己填 base URL，接任何提供决策端点的服务
-#                     （自建 llama.cpp / vLLM、企业网关、第三方中转）。
+#   （自定义）        不再是一个内置预设：你可以在设置界面里加**任意多条**
+#                     自定义 provider，每条填自己的 base URL，接任何提供决策
+#                     端点的服务（自建 llama.cpp / vLLM、企业网关、第三方中转）。
+#                     它们存在下面的 customProviders 里，provider 写它的 id。
 #
 # 不写这一项 = systemone。
 #
@@ -136,9 +138,44 @@ googleDecisionsModel: ""
 # 官方目前只支持这一个模型，且省略 model 字段会被拒，因此「留空」= 用预设默认。
 openaiDecisionsModel: ""
 
-# ---- custom 预设（provider=custom 时才生效）--------------------------------
-# base URL 必填，且必须是 http/https 地址；不带 scheme 会被拒绝（内置预设
-# 允许省略 scheme，custom 不允许——自定义地址必须显式，避免猜错协议）。
+# ---- 自定义 provider（数量不限）-------------------------------------------
+#
+# 一个 JSON 数组字符串，每一项是一个自定义 provider。由设置界面维护；
+# 手写时整段必须用**单引号**包住（里面有双引号与冒号，不加引号会被
+# 极简 YAML 读取器截断）。每项的字段：
+#
+#   id             必填。小写字母 / 数字 / 连字符，且不能与内置预设重名。
+#                  这就是 provider 要写的值（provider: gw1）。
+#   label          显示名，可省（缺省 = id）。
+#   baseUrl        必填。http/https 地址；不带 scheme 会被拒绝。
+#   endpointStyle  auto / decisions / systemone，可省（缺省 auto）。
+#   headers        附加请求头，`名称: 值; 名称2: 值2`，可省。
+#   apiKeyEnv      该条目的密钥变量名，可省（缺省 <ID>_API_KEY）。
+#                  密钥存 .credentials.yaml 的 refs 段或同名环境变量。
+#   model          模型 id，可省。**留空 = 不发送 model 字段**。
+#
+# 示例（两条，各自独立）：
+# customProviders: '[{"id":"gw1","label":"公司网关","baseUrl":"https://gw1.example.com/v1","endpointStyle":"auto","apiKeyEnv":"GW1_KEY","model":"m-1"},{"id":"gw2","label":"备用中转","baseUrl":"https://gw2.example.com/v1","endpointStyle":"systemone","apiKeyEnv":"GW2_KEY"}]'
+#
+# 端点风格（**首选**路径，不是唯一路径）：
+#   auto       地址已带 /decisions 或 /systemone 就原样用，否则先试 decisions
+#   decisions  先试 POST <base>/decisions
+#   systemone  先试 POST <base>/systemone
+#
+# 路径后缀由**服务商**决定，不由模型决定。实测（2026-10-25，真实端点）：
+#   SiliconFlow 的 Kev-4B   /v1/decisions → 404，/v1/systemone → 200
+#   systemone 的决策模型     两条路径都 200
+#
+# 所以首选路径返回 404 时，插件会自动改用另一条再试一次，并记住试通的那条。
+# 只有 404 会触发换路径：400（模型/内容不合法）与 401（key 不对）都跟路径无关。
+customProviders: ""
+#
+# ---- 老的单槽 custom（升级兼容，新界面不再写它）----------------------------
+# 下面这组字段是「只有一个自定义 provider」时代的形态。升级后它们会被**自动
+# 当作 customProviders 里的第一条**（id = custom），行为不变，且不会从文件里
+# 删掉。你下一次在设置界面保存时，列表才真正写进 customProviders。
+#
+# 老配置的 base URL。provider: custom 时生效。
 # customBaseUrl: https://api.example.com/v1
 #
 # 端点风格（**首选**路径，不是唯一路径）：
@@ -161,7 +198,7 @@ customEndpointStyle: auto
 # 设置界面里这一格是**组合框**：既能下拉选检测到的模型，也能直接手填模型名
 # （有些服务的 /v1/models 里根本没有它的决策模型，下拉会把人卡死）。
 customModel: ""
-# custom 的 key；留空则读 customApiKeyEnv（环境变量或 .credentials.yaml 的 refs）
+# 老单槽 custom 的 key；留空则读 customApiKeyEnv（环境变量或 .credentials.yaml 的 refs）
 customApiKey: ""
 customApiKeyEnv: ""
 # 附加请求头，格式 `名称: 值`，多项用分号分隔。

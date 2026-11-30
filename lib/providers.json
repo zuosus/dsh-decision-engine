@@ -241,22 +241,5 @@
     ],
     "hint": "TokenHub（tokenhub.com，TypeSafe）的 System One 决策端点（/v1/systemone，模型 jev-latest）。注意：腾讯云 TokenHub 没有决策端点，两者同名但不是同一个产品",
     "hintEn": "TokenHub (tokenhub.com, TypeSafe) System One decision endpoint (/v1/systemone, model jev-latest). Note: Tencent Cloud TokenHub has no decision endpoint — same name, different product"
-  },
-  {
-    "id": "custom",
-    "label": "custom",
-    "labelEn": "custom",
-    "baseUrl": "",
-    "endpointStyle": "auto",
-    "apiKeyEnv": "DECISION_ENGINE_CUSTOM_KEY",
-    "legacyApiKeyEnvs": [],
-    "keyField": "customApiKey",
-    "defaultModel": "",
-    "modelField": "customModel",
-    "keyEnvField": "customApiKeyEnv",
-    "models": [],
-    "customizable": true,
-    "hint": "任意提供决策端点的服务：自建 llama.cpp / vLLM、企业网关、第三方中转",
-    "hintEn": "Any service exposing a decision endpoint: self-hosted llama.cpp / vLLM, a gateway, or a relay"
   }
 ]

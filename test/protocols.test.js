@@ -55,9 +55,12 @@ test("OpenAI Decisions 预设：端点、key 变量名与默认模型", () => {
   assert.ok(provider.candidates.includes("https://api.openai.com/v1/decisions"));
 });
 
-test("OpenAI 预设在下拉清单里、custom 收尾，catalog 下发字段名与协议", () => {
+test("OpenAI 预设在下拉清单里、tokenhub 收尾，catalog 下发字段名与协议", () => {
   const ids = [...PROVIDER_IDS];
-  assert.equal(ids.at(-1), "custom", "custom 必须收尾");
+  // `custom` 不再是内置预设（改成无限多个自定义 provider 了），因此收尾的
+  // 是最后一条内置预设。自定义条目由 providerCatalog(list) 追加在它之后。
+  assert.equal(ids.at(-1), "tokenhub", "tokenhub 必须收尾");
+  assert.equal(ids.includes("custom"), false, "内置清单里不该再有 custom");
   assert.ok(ids.indexOf("openai-decisions") > ids.indexOf("google-decisions"));
   const item = providerCatalog().find((entry) => entry.id === "openai-decisions");
   assert.equal(item.label, "OpenAI Decisions");

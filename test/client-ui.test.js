@@ -116,7 +116,9 @@ async function render(status, options = {}) {
   const unique = `\n// test-instance-${loadSeq}\n`;
   const dataUrl = `data:text/javascript;base64,${Buffer.from(source + unique, "utf8").toString("base64")}`;
 
-  const slots = { [SLOTS.status]: status, ...(options.slots ?? {}) };
+  // 老用例里的 `provider: custom` + `customBaseUrl` 夹具翻译成新形态
+  // （自定义 provider 列表，见 withCustomEntry 的说明）。
+  const slots = { [SLOTS.status]: withCustomEntry(status), ...(options.slots ?? {}) };
 
   let stateIndex = 0;
   const reactStub = {
@@ -343,6 +345,64 @@ function stateWith(over) {
     },
     ...over,
   };
+}
+
+/**
+ * 兼容老用例的「单槽 custom」夹具（DEC-099）。
+ *
+ * 这些用例写于「只有一个 custom」的时代：靠 `provider: "custom"` +
+ * `customBaseUrl` 模拟选中自定义服务。现在自定义 provider 是一份列表，
+ * catalog 里不再有 `custom` 条目——因此这里在**构造夹具时**把它翻译成
+ * 新形态：一条 `userDefined` 的 catalog 条目 + `customProviders` 回显。
+ *
+ * 注意这层翻译只在 `provider === "custom"` 时生效；新形态的用例可以直接
+ * 传 `customProviders` 与带 `userDefined` 的 catalog 覆盖它。
+ */
+function withCustomEntry(view) {
+  if (view?.provider !== "custom") return view;
+  const catalog = Array.isArray(view.providerCatalog) ? [...view.providerCatalog] : [];
+  const already = catalog.find((item) => item.id === "custom" && item.userDefined === true);
+  if (already === undefined) {
+    catalog.push({
+      id: "custom",
+      label: "custom",
+      labelEn: "custom",
+      baseUrl: view.customBaseUrl ?? "",
+      endpointStyle: view.customEndpointStyle ?? "auto",
+      protocol: "systemone",
+      capabilities: { thinkMode: true },
+      supportsThinkMode: true,
+      defaultModel: "",
+      apiKeyEnv: "DECISION_ENGINE_CUSTOM_KEY",
+      keyField: "",
+      modelField: "",
+      keyEnvField: "",
+      requiresModel: false,
+      models: [],
+      modelCapabilities: {},
+      knownModels: [],
+      hint: "自定义决策服务：自建 llama.cpp / vLLM、企业网关或第三方中转",
+      hintEn: "Custom decision service: self-hosted llama.cpp / vLLM, corporate gateway, or relay",
+      customizable: true,
+      userDefined: true,
+    });
+  }
+  const customProviders = Array.isArray(view.customProviders) && view.customProviders.length > 0
+    ? view.customProviders
+    : [{
+        id: "custom",
+        label: "custom",
+        baseUrl: view.customBaseUrl ?? "",
+        endpointStyle: view.customEndpointStyle ?? "auto",
+        headers: view.customHeaders ?? "",
+        apiKeyEnv: view.customApiKeyEnv ?? "",
+        model: view.customModel ?? "",
+        keyConfigured: view.customKeyConfigured === true,
+        keyHint: "",
+        valid: true,
+        error: "",
+      }];
+  return { ...view, providerCatalog: catalog, customProviders };
 }
 
 // ---------------------------------------------------------------- 用例
@@ -670,7 +730,9 @@ test("服务提供方改为 grid 线框按钮：每个 provider 一格、选中�
     walk(node.children);
   };
   walk(grid);
-  assert.equal(buttons.length, PROVIDER_IDS.length, `按钮数应等于 provider 清单长度 ${PROVIDER_IDS.length}`);
+  // DEC-099：末尾多一个「＋ 自定义」按钮（新增自定义 provider）。
+  assert.equal(buttons.length, PROVIDER_IDS.length + 1,
+    `按钮数应等于 provider 清单长度 + 1，实际 ${buttons.length}`);
   const pressed = buttons.filter((node) => node.props["aria-pressed"] === true);
   assert.equal(pressed.length, 1, "选中的 provider 只有一个");
   assert.ok(textsOf(pressed[0]).join("").includes("System One"), "默认选中的是 System One");
@@ -714,7 +776,9 @@ test("provider 按钮包含全部预设，默认 systemone 高亮", async () => 
     walk(node.children);
   };
   walk(grid);
-  assert.equal(buttons.length, PROVIDER_IDS.length, "按钮必须与 providers.json 的 provider 清单完全一致");
+  // DEC-099：内置清单之外还有一个「＋ 自定义」按钮。
+  assert.equal(buttons.length, PROVIDER_IDS.length + 1,
+    "按钮应为 providers.json 清单 + 新增自定义按钮");
   const pressed = buttons.filter((node) => node.props["aria-pressed"] === true);
   assert.equal(pressed.length, 1, "默认只有一个 provider 高亮");
   assert.ok(textsOf(pressed[0]).join("").includes("System One"), "默认高亮的是 System One");
@@ -1678,7 +1742,7 @@ test("custom 时模型行移入「自定义 provider」区，模型框可下拉�
   assert.ok(datalist !== undefined, "组合框缺少候选列表（datalist）");
 });
 
-test("custom 手填模型名会写进 customModel（模型不在 /v1/models 列表里也能用）", async () => {
+test("custom 手填模型名会写进它自己的条目（模型不在 /v1/models 列表里也能用）", async () => {
   const { controls } = await render(
     stateWith({
       provider: "custom",
@@ -1705,12 +1769,17 @@ test("custom 手填模型名会写进 customModel（模型不在 /v1/models 列�
   const configCall = stub.calls.find((item) => item.url.endsWith("/api/decision-engine/config"));
   assert.ok(configCall !== undefined, "手填模型名应自动落盘");
   const body = JSON.parse(configCall.init.body);
+  // DEC-099：自定义 provider 的模型写在它自己的条目里（整份列表作为
+  // customProviders 提交），不再是顶层 `customModel` 那一格。
+  assert.equal(Object.hasOwn(body, "customModel"), false, "不该再写遗留的顶层模型字段");
+  assert.equal(typeof body.customProviders, "string", "应提交整份自定义列表");
+  const entries = JSON.parse(body.customProviders);
   assert.equal(
-    body.customModel,
+    entries[0].model,
     "intern-decision-4b",
-    `模型应写进 customModel，实际：${configCall.init.body}`,
+    `模型应写进条目的 model，实际：${body.customProviders}`,
   );
-  // 只写 custom 那一格：A 的模型名不能被写进 B 的格子。
+  // 只写 custom 那一条：A 的模型名不能被写进 B 的格子。
   assert.equal(Object.hasOwn(body, "model"), false, "不该写遗留的模型字段");
   assert.equal(Object.hasOwn(body, "siliconflowModel"), false, "不该写其它 provider 的模型字段");
 });

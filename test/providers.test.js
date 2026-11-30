@@ -59,14 +59,15 @@ test("内置预设齐备", () => {
       "google-decisions",
       "openai-decisions",
       "tokenhub",
-      "custom",
     ],
   );
   for (const id of PROVIDER_IDS) {
     assert.ok(PROVIDER_PRESETS[id] !== undefined, `缺少预设 ${id}`);
   }
-  // 自定义 provider 的「默认值」由用户给，因此地址为空是刻意设计。
-  assert.equal(PROVIDER_PRESETS.custom.baseUrl, "");
+  // `custom` 不再是内置预设：它变成了「用户自己加的任意多条自定义 provider」
+  //（见 test/custom-providers.test.js）。这里只钉住「它确实已经不在清单里」，
+  // 否则老代码路径会悄悄复活成「内置 custom + 列表」两套机制并存。
+  assert.equal(PROVIDER_PRESETS.custom, undefined);
 });
 
 test("provider 预设由 JSON 数组提供，models 映射为可选模型清单", () => {
@@ -94,13 +95,14 @@ test("默认 provider 与 custom 标记也来自 JSON，代码里不再写死", 
   assert.equal(defaults[0].id, DEFAULT_PROVIDER);
   assert.equal(PROVIDER_PRESETS[DEFAULT_PROVIDER].default, true);
 
-  const customizable = definitions.filter((item) => item.customizable === true);
-  assert.equal(customizable.length, 1, "必须恰好有一个 customizable: true");
-  // 界面拿这个标记决定「哪些字段归自定义区」，不是按 id 猜。
-  assert.deepEqual(
-    providerCatalog().filter((item) => item.customizable).map((item) => item.id),
-    [customizable[0].id],
+  // 内置预设里**没有** customizable 条目了：自定义 provider 由用户在界面上
+  // 增删（无限多条），它们的 catalog 条目由 providerCatalog(list) 追加。
+  assert.equal(
+    definitions.filter((item) => item.customizable === true).length,
+    0,
+    "内置数据里不该再有 customizable 条目",
   );
+  assert.deepEqual(providerCatalog().filter((item) => item.customizable).map((item) => item.id), []);
 });
 
 test("providerCatalog 下发 models 数组（前端与统计只认这一份）", () => {
@@ -167,6 +169,8 @@ test("不同 provider 各有各的 key 名，互不共用", () => {
   // 共用一格会导致「切 provider 就得重填」，也无法同时保存多套凭据。
   const base = resolveProvider({ provider: "systemone" });
   const siliconflow = resolveProvider({ provider: "siliconflow" });
+  // 老的单槽 custom 走迁移路径：它的变量名必须仍是历史上那个
+  // DECISION_ENGINE_CUSTOM_KEY，否则升级后老用户的 key 会读不到。
   const custom = resolveProvider({ provider: "custom", customBaseUrl: "https://x.dev/v1" });
 
   assert.equal(base.apiKeyEnv, "TYPESAFE_API_KEY");
@@ -207,11 +211,11 @@ test("providerCatalog 覆盖全部 provider 且带展示信息", () => {
   for (const item of catalog) {
     assert.ok(typeof item.label === "string" && item.label.length > 0, `${item.id} 缺显示名`);
     assert.ok(typeof item.hint === "string" && item.hint.length > 0, `${item.id} 缺说明`);
-    assert.equal(item.customizable, item.id === "custom");
+    // 内置预设里不再有自定义条目：它们由 providerCatalog(list) 追加。
+    assert.equal(item.customizable, false, `${item.id} 不该标成自定义`);
   }
   // 内置预设必须自带默认地址，否则「选内置就用默认」这条承诺落空。
   for (const item of catalog) {
-    if (item.id === "custom") continue;
     assert.ok(/^https?:\/\//.test(item.baseUrl), `${item.id} 的默认地址不是 http(s)`);
   }
   // 每个 provider 必须带自己的显式 key 字段名：界面靠它说明「key 存在
@@ -230,7 +234,6 @@ test("providerCatalog 覆盖全部 provider 且带展示信息", () => {
     "googleDecisionsApiKey",
     "openaiDecisionsApiKey",
     "tokenhubApiKey",
-    "customApiKey",
   ]);
   // 字段必须互不相同：共用一格会导致切换 provider 时互相覆盖。
   assert.equal(new Set(fields).size, fields.length);
@@ -248,7 +251,6 @@ test("providerCatalog 覆盖全部 provider 且带展示信息", () => {
     "googleDecisionsModel",
     "openaiDecisionsModel",
     "tokenhubModel",
-    "customModel",
   ]);
   assert.equal(new Set(modelFields).size, modelFields.length);
 });
@@ -991,12 +993,12 @@ test("Google Decisions 请求体转换为官方 REST input/questions 格式", ()
   assert.deepEqual(body.questions.depth.criteria, ["none", "some", "deep"]);
 });
 
-test("Decision Models 与 Google Decisions 在下拉清单里，custom 收尾", () => {
+test("Decision Models 与 Google Decisions 在下拉清单里，tokenhub 收尾", () => {
   const ids = [...PROVIDER_IDS];
   const index = ids.indexOf("decisionmodels");
   assert.ok(index >= 0, "provider 清单缺少 decisionmodels");
   assert.equal(ids[index + 1], "google-decisions");
-  assert.equal(ids.at(-1), "custom", "custom 必须收尾");
+  assert.equal(ids.at(-1), "tokenhub", "tokenhub 必须收尾");
   const item = providerCatalog().find((entry) => entry.id === "decisionmodels");
   assert.equal(item.label, "Decision Models");
   assert.equal(item.labelEn, "Decision Models");
