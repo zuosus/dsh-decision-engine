@@ -797,6 +797,51 @@ test("选 system one 时它高亮、且不出现 custom 专属字段", async () 
   assert.equal(text.includes("Base URL（必填）"), false, "内置预设不该出现 custom 字段");
 });
 
+test("连加三条自定义 provider：三个按钮的名称互不相同（不能都叫「自定义」）", async () => {
+  // 缺省名若写死成同一个常量，三条并排就是三个一模一样的按钮，
+  // 而它们的地址与密钥各不相同——用户点开哪一条只能靠猜。
+  const twoCustom = [
+    { id: "custom", label: "公司网关", baseUrl: "https://a.dev/v1", endpointStyle: "auto", headers: "", apiKeyEnv: "A_KEY", model: "", keyConfigured: false, keyHint: "", valid: true, error: "" },
+    { id: "custom-2", label: "custom-2", baseUrl: "", endpointStyle: "auto", headers: "", apiKeyEnv: "", model: "", keyConfigured: false, keyHint: "", valid: false, error: "", },
+  ];
+  // catalog 要**同时**含这两条：兼容层只补 id=custom 那一条，custom-2 得自己给，
+  // 否则它就是「列表里有、选择器里没有」，网格只会画出一个自定义按钮。
+  const base = stateWith({ provider: "custom", providerLabel: "公司网关", customBaseUrl: "https://a.dev/v1", customProviders: twoCustom });
+  const catalog = [
+    ...(base.providerCatalog ?? []),
+    {
+      id: "custom-2", label: "custom-2", labelEn: "custom-2",
+      baseUrl: "", endpointStyle: "auto", protocol: "systemone",
+      capabilities: { thinkMode: true }, supportsThinkMode: true, defaultModel: "",
+      apiKeyEnv: "", keyField: "", modelField: "", keyEnvField: "",
+      requiresModel: false, models: [], modelCapabilities: {}, knownModels: [],
+      hint: "自定义决策服务", hintEn: "Custom decision service",
+      customizable: true, userDefined: true,
+    },
+  ];
+  const { tree } = await render(
+    { ...base, providerCatalog: catalog },
+    { slots: { [SLOTS.decisions]: decisionsFixture } },
+  );
+  const grid = findNode(connectionRow(tree, "provider"),
+    (node) => (node.props?.className ?? "").split(/\s+/).includes("de-cfg__provider-grid"));
+  const buttons = [];
+  (function walk(node) {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (node.type === "button" && Object.hasOwn(node.props ?? {}, "aria-pressed") && node.props.key !== "add-custom-provider") buttons.push(node);
+    walk(node.children);
+  })(grid);
+  const customButtons = buttons.filter((node) => {
+    const label = textsOf(node).join("");
+    return label.includes("公司网关") || label.includes("custom");
+  });
+  const names = customButtons.map((node) => textsOf(node).join("").replace("已配置Key", "").trim());
+  assert.equal(names.length, 2, `应有两条自定义按钮，实际 ${JSON.stringify(names)}`);
+  assert.equal(new Set(names).size, names.length, `两条自定义按钮名称必须不同，实际 ${JSON.stringify(names)}`);
+  assert.ok(names.every((name) => name.length > 0), "名称不能为空");
+});
+
 test("选 custom 时出现必填字段与本地校验提示", async () => {
   const { text, controls } = await render(stateWith({ provider: "custom", providerLabel: "custom", baseUrl: "", customBaseUrl: "" }));
   for (const label of ["Base URL（必填）", "端点风格", "附加请求头", "密钥变量名"]) {

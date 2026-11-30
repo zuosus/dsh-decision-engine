@@ -1,40 +1,32 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-102 自定义 provider 必须有可分辨的名称（2026-12-01）
 
-## DEC-099 免费模型配置改成可下发的多通道数组 + 逐条测速 + 手动选择（2026-12-01）
-
-**背景**：用户要求「改造 free decision model 的 JSON 格式（当前格式增加一个新的 key，对应的内容是数组，这样可以保证 backward compatible），因为我们要推荐多个。插件从服务端收到多个配置后，需要用 ping / list models / trial request 等工具检查哪个配置速度更快，就默认选择它。同时也要在免费模型标签下列出所有配置和测试速度，让用户可以手动选择。」
+**背景**：用户反馈「custom 没有名称，这样会出现多个 custom 无法分辨」。根因不是没地方填名字——条目一直有 `label` 字段、编辑区也有「名称」行——而是**新建时把 label 写死成同一个常量**（`t("自定义")`）。连加三条就是三个一模一样的「自定义」按钮并排在服务提供方里，而它们的地址与密钥各不相同，用户点开哪一条只能靠猜。
 
 **决定**：
 
-1. **加键不改格式**：载荷新增 `candidates: [...]`，顶层 `baseUrl` / `model` / `endpointStyle` / `key` **逐字保留且仍是权威值**。老客户端只读顶层，因此老载荷的行为完全不变；新客户端把顶层当作第 0 条通道，并按下发顺序把数组项追加在后。数组里与顶层指向同一「地址 + 模型」的项**合并**（采纳数组给的 id / label），不会出现两条一模一样的通道。
-2. **数组坏项逐条跳过，顶层坏项整笔拒绝**：这个不对称是刻意的。顶层非法 → 没有配置可用，只能整笔拒绝；数组里的某一项写错 → 不该把主通道一起拖下水。`candidates` 本身不是数组时按「没有」处理，同样不整笔拒绝。
-3. **三档探测，越深越可信**：`ping`（只证明链路通，401 也算通）→ `models`（证明 key 与地址的搭配，401/403 在这里打住、不再打 trial）→ `trial`（真的答一道最小决策题，唯一能证明「能给出裁决」的证据）。排序**先比档位再比延迟**：一条 800ms 但真答出决策题的通道，胜过一条 20ms 只 ping 通的。`failed` < `unknown` < `ping` < `models` < `trial`——「还没测」不能冒充「测通了」，「测过且失败」也不能排到「还没测」前面。
-4. **trial 有预算**：默认只对 ping 得最快的 3 条做 trial。服务端一次可能下发 8 条，全做 trial 就是 8 次真实决策请求，而这只是「打开配置页」的副作用。全部探测并发、每档独立超时、失败只降级。
-5. **`fastest` 必须有证据**：只有档位 >= `ping` 的通道才配被标成最快。否则「还没测」会显示成「最快」并被默认选中，第一次请求可能直接失败。
-6. **手动选择压过测速，但不改写「哪条快」**：`freeModelCandidate` 存的是**id 而不是地址**（地址会随服务端迁移而变）。选中项排第一并标 `chosen`，`fastest` 仍标真正最快的那条——界面要能同时说清「你选的是 B」和「A 才是最快的」，否则用户看不出自己的选择是不是次优的。id 已不在下发列表里时**回落最快**并报 `chosenMissing`，而不是让免费模型整段失效。
-7. **`serverOverride()` 是唯一决定点**：多通道时它只返回**选中的那一条**，形状仍是 `{ baseUrl, model, endpointStyle, key }`。因此 `classify` / 探测 / 兜底这些上层请求路径一行都没改。
-8. **`/status` 的生效值改取选中候选**：原来回显 `state.baseUrl`（顶层那份）。多通道时那会造成最误导人的偏差——界面说「正在用 slow」，实际打的是 fast。现在 `baseUrl` / `model` / `keyHint` 都来自选中的候选，`state.*` 只作为「没有候选时」的兜底。
+1. **新条目的名称初始值 = 它的待用 id**（`custom` / `custom-2` / `custom-3`…），不再是同一个常量。id 天然唯一，因此每条一出生就可指认；用户随后改成「公司网关」这类真实名字即可。
+2. **服务端缺省回落 id**：`normalizeCustomProvider` 的 `label` 缺省本来就回落 `id`（DEC-074 的规则），这条保持不变——手工写 `config.yml` 时不填 `label` 也不会出现空按钮。
+3. **重名只提醒、不判非法**：新增 `labelWarningsOf()`，重名时给一条可展示的提示（`自建（custom 与 custom-2 同名）`），随 `/status` 的 `customProviderLabelWarnings` 下发，渲染在编辑区顶部。**不拒绝保存**——名称是给人看的标签，身份是 `id`，两条同名完全能工作；拒掉反而挡住「先把几条都建出来、之后再逐个命名」这个最常见的操作顺序。
+4. **空名称不算重名**：缺省会回落 id（天然唯一），它们本来就能分辨。
 
 **为什么**：
 
-- **纯函数与网络分层**：`lib/free-candidates.js`（归一 / 排序 / 挑选）不 import 任何东西、不发请求、不读时钟，因此能在裸 Node 下断言；`lib/free-probe.js`（三档探测）必须注入 `fetchImpl`。把两者混在一起，排序逻辑就只能靠「发不发得出请求」来间接验证。
-- **不落盘**：测速结果只在内存里活 5 分钟（`PROBE_TTL_MS`）。落盘会让昨天的一次测量在今天仍然决定默认通道。
-- **进决策热路径的只有「选哪条」这一个判断**：测速是旁路（启动、打开面板、点「重新获取」三个触发点，都不 await）。让每次工具调用等测速，等于把守卫拖慢。
-- **`fetchImpl` 用 `Object.hasOwn` 而不是 `??`**：`??` 会把显式传入的 `null` 也落到 `globalThis.fetch` 上，于是「没有 fetch 的环境」那条测试真的去打了网络（本项目的测试全离线，踩过一次）。
+- **为什么不用「自定义 1 / 自定义 2」这类序号名**：序号名与 id 一一对应但要多维护一个计数器（删除后又要重排），而且序号和 id 的编号容易对不上（删了 custom-2 再加一条，序号是 3 而 id 是 custom-2）。直接拿 id 当初始名，两者永远一致。
+- **为什么不强制填名称**：名称只是展示层，强制必填会让「先建三条再起名」变成三次阻塞。真正的唯一性由 id 保证。
+- **为什么提醒放服务端算**：重名判定要遍历整份列表，而列表的唯一真相在服务端；前端再算一遍会随草稿状态漂移（编辑中尚未保存的名称也会参与判定，得出的提示与实际落盘的不一致）。
 
-**红→绿**：`test/free-candidates.test.js` 17 条、`test/free-probe.test.js` 17 条、`test/server-config.test.js` 新增 4 条、`test/free-candidates-route.test.js` 8 条、`test/free-candidates-ui.test.js` 10 条。实现前逐组红（模块不存在 / `candidates` 键缺失 / `/status` 没有 `candidates` 字段 / 界面无通道行），实现后全绿；全套 **1094/1094**，`verify-wiring`（含新增的 `Config 含 provider 键 freeModelCandidate`）与 `build-client --check` 全绿。
+**验证**：
 
-**踩到的坑（记下来避免重犯）**：
+- `test/custom-providers.test.js` 新增 4 项（先红后绿）：缺省 label 回落 id 且三条两两不同、显式 label 不被覆盖、重名给 `labelWarnings` 但不判非法、不重名时为空。
+- `test/client-ui.test.js` 新增 1 项：两条自定义 provider 渲染出的按钮名称互不相同、且都不为空。
+- **Playwright 真实渲染复核**：三条都叫缺省名的场景下，服务提供方里是 `custom` / `custom-2` / `custom-3` 三个可分辨按钮，编辑区标题同步显示 `custom-2`；重名场景下编辑区顶部出现 `名称重复：自建（custom 与 custom-2 同名）…` 的 `role="status"` 提示。页面无 JS 错误。
+- 顺带修正一处**测试自身的缺陷**：`i18n-coverage` 把 `labelWarnings.join("；")` 里的中文全角分号当成「一句待翻译文案」报错，分隔符改为 ASCII 逗号——拼接字符不是句子，不该进词表。
 
-1. **抽分片抽到了 factory 外面**：新建 `40-config-page-free-channels.js` 时前缀 40 落在 `39-plugin-registration.js` 的 `});` 之后，函数体直接跑到模块作用域里，`h` / `t` 全部 ReferenceError。修法是把 39→40、38→39、…、34→35 依次后移，给新分片腾出 **34**（必须在 `StartluxPage` 的闭包内、且在调用它的 35 号之前）。
-2. **靠闭包「刚好能看见」的变量**：抽出来的那段用到 `view` / `draft` / `busy` / `setDraft` / `scheduleSave` / `row`，它们原本是 35 号那一层数组里的局部名字。改成**显式传参**，否则别人重排分片时会静默变成 ReferenceError。
-3. **测试用裸子串定位按钮**：`title` 里有「模型 m-slow」，拿 `"slow"` 去比会命中 fast 那个按钮。改成按可见文案（host）定位。
-4. **保存类用例需要 `providerCatalog` 非空**：`providerFieldsOf()` 拿不到字段映射时 `flush()` 会整笔延后，表现为「点了但没 PUT」——与 DEC-093 那个 bug 的症状一模一样，容易误诊。
-5. **Playwright 目视复核抓到一个纯逻辑测试漏掉的显示错误**：一条「测过且失败」的通道在按钮上显示成「未测速」——那等于告诉用户它只是还没轮到，而实际插件已经明确判它不可用。修成按档位回退（`failed` → 「失败」、`unknown` → 「未测速」），并补断言把「失败通道不得显示未测速」钉死。纯虚拟 DOM 的渲染测试只看「有没有那行字」，看不出两种状态被画成同一个词。
+**改动文件**：`lib/client-src/40-config-page-custom-providers.js`、`lib/client-src/35-config-page-connection-items.js`、`lib/client-src/06-i18n-template-dictionary.js`、`lib/custom-providers.js`、`lib/index.js`、`lib/client.js`（重建）、`test/custom-providers.test.js`、`test/client-ui.test.js`、`DECISIONS.md`。
 
-**改动文件**：`lib/free-candidates.js`（新增）、`lib/free-probe.js`（新增）、`lib/server-config.js`、`lib/index.js`、`lib/client-src/34-config-page-free-channels.js`（新增）、`lib/client-src/15/16/32-config-page-*.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client-src/35-config-page-connection-items.js`（原 34）、`lib/client-src/36..40`（原 35..39，仅重命名）、`lib/client.js`（构建产物）、`test/free-candidates.test.js`、`test/free-probe.test.js`、`test/free-candidates-route.test.js`、`test/free-candidates-ui.test.js`、`test/server-config.test.js`、`scripts/verify-wiring.mjs`、`config.example.yml`、`README.md`、`README.zh.md`、`lib/client-src/README.md`、`DECISIONS.md`。
 ## DEC-101 自定义 provider 从「只有一格」改成「无限多条」（2026-12-01）
 
 **背景**：用户要求「目前只能配置一个 custom；应该允许无限多个 custom」。此前 `lib/providers.json` 里有一条 `custom` 预设，地址/端点风格/请求头/变量名/模型固定为五个顶层字段（`customBaseUrl` / `customEndpointStyle` / `customHeaders` / `customApiKeyEnv` / `customModel` / `customApiKey`）。一家服务一格——想同时接「公司网关」与「备用中转」，只能改源码或来回手改地址。DEC-074 当时明确把「多家自定义」列为「值得单独设计一次」，这就是那一次。
@@ -75,6 +67,39 @@
 
 **改动文件**：`lib/custom-providers.js`（新增）、`lib/providers.json`（删掉 `custom` 条目）、`lib/providers.js`（import 数据层、`setReservedProviderIds`、`resolveProvider` 认列表 id 与老 `custom`、`providerCatalog(list)` + `customCatalogEntry`）、`lib/index.js`（`DEFAULTS`/schema/白名单/`validateProviderPatch`/`validateCustomProvidersPatch`/`normalizeCustomProvidersForWrite`/`persistKeys`/`buildKeyStatus`/`statusPayload`/`/models` 判据/导出）、`lib/client-src/39-config-page-custom-providers.js`（新增；原 `39-plugin-registration.js` 顺延为 `41-plugin-registration.js`——它是关闭 factory 的最后一片，任何新的组件内代码都必须排在它之前，否则会落在 factory 之外、拿不到 `t` / `S` / `h`）、`lib/client-src/02`、`06`、`16`、`31`、`32`、`33`、`34` 与 `lib/client.js`（配置页的多 provider 管理）、`test/custom-providers.test.js`（新增）、`test/custom-providers-route.test.js`（新增）、`test/providers.test.js`、`test/protocols.test.js`、`test/save-path.test.js`、`test/client-ui.test.js`、`test/config-design.test.js`、`scripts/verify-wiring.mjs`、`config.example.yml`、`README.md`、`README.zh.md`、`docs/custom-providers-contract.md`（新增）、`DECISIONS.md`。
 
+## DEC-099 免费模型配置改成可下发的多通道数组 + 逐条测速 + 手动选择（2026-12-01）
+
+**背景**：用户要求「改造 free decision model 的 JSON 格式（当前格式增加一个新的 key，对应的内容是数组，这样可以保证 backward compatible），因为我们要推荐多个。插件从服务端收到多个配置后，需要用 ping / list models / trial request 等工具检查哪个配置速度更快，就默认选择它。同时也要在免费模型标签下列出所有配置和测试速度，让用户可以手动选择。」
+
+**决定**：
+
+1. **加键不改格式**：载荷新增 `candidates: [...]`，顶层 `baseUrl` / `model` / `endpointStyle` / `key` **逐字保留且仍是权威值**。老客户端只读顶层，因此老载荷的行为完全不变；新客户端把顶层当作第 0 条通道，并按下发顺序把数组项追加在后。数组里与顶层指向同一「地址 + 模型」的项**合并**（采纳数组给的 id / label），不会出现两条一模一样的通道。
+2. **数组坏项逐条跳过，顶层坏项整笔拒绝**：这个不对称是刻意的。顶层非法 → 没有配置可用，只能整笔拒绝；数组里的某一项写错 → 不该把主通道一起拖下水。`candidates` 本身不是数组时按「没有」处理，同样不整笔拒绝。
+3. **三档探测，越深越可信**：`ping`（只证明链路通，401 也算通）→ `models`（证明 key 与地址的搭配，401/403 在这里打住、不再打 trial）→ `trial`（真的答一道最小决策题，唯一能证明「能给出裁决」的证据）。排序**先比档位再比延迟**：一条 800ms 但真答出决策题的通道，胜过一条 20ms 只 ping 通的。`failed` < `unknown` < `ping` < `models` < `trial`——「还没测」不能冒充「测通了」，「测过且失败」也不能排到「还没测」前面。
+4. **trial 有预算**：默认只对 ping 得最快的 3 条做 trial。服务端一次可能下发 8 条，全做 trial 就是 8 次真实决策请求，而这只是「打开配置页」的副作用。全部探测并发、每档独立超时、失败只降级。
+5. **`fastest` 必须有证据**：只有档位 >= `ping` 的通道才配被标成最快。否则「还没测」会显示成「最快」并被默认选中，第一次请求可能直接失败。
+6. **手动选择压过测速，但不改写「哪条快」**：`freeModelCandidate` 存的是**id 而不是地址**（地址会随服务端迁移而变）。选中项排第一并标 `chosen`，`fastest` 仍标真正最快的那条——界面要能同时说清「你选的是 B」和「A 才是最快的」，否则用户看不出自己的选择是不是次优的。id 已不在下发列表里时**回落最快**并报 `chosenMissing`，而不是让免费模型整段失效。
+7. **`serverOverride()` 是唯一决定点**：多通道时它只返回**选中的那一条**，形状仍是 `{ baseUrl, model, endpointStyle, key }`。因此 `classify` / 探测 / 兜底这些上层请求路径一行都没改。
+8. **`/status` 的生效值改取选中候选**：原来回显 `state.baseUrl`（顶层那份）。多通道时那会造成最误导人的偏差——界面说「正在用 slow」，实际打的是 fast。现在 `baseUrl` / `model` / `keyHint` 都来自选中的候选，`state.*` 只作为「没有候选时」的兜底。
+
+**为什么**：
+
+- **纯函数与网络分层**：`lib/free-candidates.js`（归一 / 排序 / 挑选）不 import 任何东西、不发请求、不读时钟，因此能在裸 Node 下断言；`lib/free-probe.js`（三档探测）必须注入 `fetchImpl`。把两者混在一起，排序逻辑就只能靠「发不发得出请求」来间接验证。
+- **不落盘**：测速结果只在内存里活 5 分钟（`PROBE_TTL_MS`）。落盘会让昨天的一次测量在今天仍然决定默认通道。
+- **进决策热路径的只有「选哪条」这一个判断**：测速是旁路（启动、打开面板、点「重新获取」三个触发点，都不 await）。让每次工具调用等测速，等于把守卫拖慢。
+- **`fetchImpl` 用 `Object.hasOwn` 而不是 `??`**：`??` 会把显式传入的 `null` 也落到 `globalThis.fetch` 上，于是「没有 fetch 的环境」那条测试真的去打了网络（本项目的测试全离线，踩过一次）。
+
+**红→绿**：`test/free-candidates.test.js` 17 条、`test/free-probe.test.js` 17 条、`test/server-config.test.js` 新增 4 条、`test/free-candidates-route.test.js` 8 条、`test/free-candidates-ui.test.js` 10 条。实现前逐组红（模块不存在 / `candidates` 键缺失 / `/status` 没有 `candidates` 字段 / 界面无通道行），实现后全绿；全套 **1094/1094**，`verify-wiring`（含新增的 `Config 含 provider 键 freeModelCandidate`）与 `build-client --check` 全绿。
+
+**踩到的坑（记下来避免重犯）**：
+
+1. **抽分片抽到了 factory 外面**：新建 `40-config-page-free-channels.js` 时前缀 40 落在 `39-plugin-registration.js` 的 `});` 之后，函数体直接跑到模块作用域里，`h` / `t` 全部 ReferenceError。修法是把 39→40、38→39、…、34→35 依次后移，给新分片腾出 **34**（必须在 `StartluxPage` 的闭包内、且在调用它的 35 号之前）。
+2. **靠闭包「刚好能看见」的变量**：抽出来的那段用到 `view` / `draft` / `busy` / `setDraft` / `scheduleSave` / `row`，它们原本是 35 号那一层数组里的局部名字。改成**显式传参**，否则别人重排分片时会静默变成 ReferenceError。
+3. **测试用裸子串定位按钮**：`title` 里有「模型 m-slow」，拿 `"slow"` 去比会命中 fast 那个按钮。改成按可见文案（host）定位。
+4. **保存类用例需要 `providerCatalog` 非空**：`providerFieldsOf()` 拿不到字段映射时 `flush()` 会整笔延后，表现为「点了但没 PUT」——与 DEC-093 那个 bug 的症状一模一样，容易误诊。
+5. **Playwright 目视复核抓到一个纯逻辑测试漏掉的显示错误**：一条「测过且失败」的通道在按钮上显示成「未测速」——那等于告诉用户它只是还没轮到，而实际插件已经明确判它不可用。修成按档位回退（`failed` → 「失败」、`unknown` → 「未测速」），并补断言把「失败通道不得显示未测速」钉死。纯虚拟 DOM 的渲染测试只看「有没有那行字」，看不出两种状态被画成同一个词。
+
+**改动文件**：`lib/free-candidates.js`（新增）、`lib/free-probe.js`（新增）、`lib/server-config.js`、`lib/index.js`、`lib/client-src/34-config-page-free-channels.js`（新增）、`lib/client-src/15/16/32-config-page-*.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client-src/35-config-page-connection-items.js`（原 34）、`lib/client-src/36..40`（原 35..39，仅重命名）、`lib/client.js`（构建产物）、`test/free-candidates.test.js`、`test/free-probe.test.js`、`test/free-candidates-route.test.js`、`test/free-candidates-ui.test.js`、`test/server-config.test.js`、`scripts/verify-wiring.mjs`、`config.example.yml`、`README.md`、`README.zh.md`、`lib/client-src/README.md`、`DECISIONS.md`。
 
 ## DEC-098 所有预设 API 请求统一带 User-Agent: dsh-decision-engine/<version>（2026-11-30）
 
@@ -98,7 +123,6 @@
 
 **改动文件**：`lib/wire-protocol.js`、`lib/provider-endpoint.js`、`test/protocols.test.js`、`test/providers.test.js`、`DECISIONS.md`。
 
-
 ## DEC-097 统一 hero 图：JPEG→PNG 无损转换并移到仓库根 `hero.png`（2026-11-27）
 
 **背景**：插件有两份 README（英文 / 中文），首图引用 `docs/assets/hero.jpeg`（2240x960 JPEG）——图片埋在 `docs/assets/` 子目录里、格式是 JPEG。需要一份跨中英 README 统一引用的、位于仓库根的 `hero.png`，并被 npm 包收录。
@@ -119,7 +143,6 @@
 **验证**：`file` 确认 PNG / 2240x960；`read_image` 目视确认画面一致；中英 README 与 `package.json` 引用逐项核对；`node --test test/` 测试套全绿。
 
 **改动文件**：`hero.png`（新增，仓库根）、`docs/assets/hero.jpeg`（删除）、`README.md`、`README.zh.md`、`package.json`、`DECISIONS.md`。
-
 
 ## DEC-096 匿名统计新增非免费模型的 provider × model 次数（2026-11-27）
 
@@ -142,7 +165,6 @@
 **红→绿**：插件端新增 `test/model-usage.test.js` 4 条 + `test/telemetry.test.js` 2 条（pm 透传 / 空明细省略）；实现前 6 条因模块缺失或字段缺失而红，实现后 24/24 绿。站点端新增 `test/model-usage.test.js` 4 条（迁移列、pm 校验与同批事务、SQL 列一致、日报排行）；实现前 4 条红，实现后站点全套 564/564 绿，bundle 构建成功。
 
 **改动文件**：`lib/model-usage.js`（新增）、`lib/telemetry.js`、`lib/index.js`、`test/model-usage.test.js`（新增）、`test/telemetry.test.js`、`config.example.yml`、`DECISIONS.md`；`dsh-site`：`migrations/0003_model_usage_daily.sql`（新增）、`make-bundle.mjs`、`test/model-usage.test.js`（新增）。
-
 
 ## DEC-095 ⛔️ 取代 DEC-088 的控件外形：四档合并为一整块 iOS 式分段控件（2026-11-27）
 
@@ -167,34 +189,6 @@
 **红→绿**：先把 `test/tolerance-design.test.js` 第四条验收改写为分段控件断言（gap 0、容器承担外框与圆角、段无独立边框、相邻段分隔线、首末段贴合圆角、选中段两侧分隔线透明、选中反色不变）；实现前该条红（败在「分段之间不留缝隙」），实现后绿。全套 **1031/1031 通过**，`verify-wiring` 与 `build-client --check` 全绿。
 
 **改动文件**：`lib/client.config.css`、`lib/client-src/15-config-values-and-url.js`（注释）、`lib/client-src/10-styles-shell-and-controls.js`（注释）、`lib/client.js`（构建产物）、`test/tolerance-design.test.js`、`DECISIONS.md`。
-
-## DEC-093 新配置项必须同时登记进 `patchDiffersFromServer`，否则拨了也发不出请求（2026-11-26）
-
-**背景**：用户报告「`危险权限申请交给决策模型` 选项，我打开后，去别的页面再回来，发现又是关闭的」。
-
-排查顺序与结论：
-
-1. `config.yml` 里仍是 `dangerFullAccessDecider: false`，mtime 还是 10:02——**一次都没写进去**；
-2. 客户端三处接线（草稿派生 / patch 组装 / 兜底默认值）都在，渲染测试也绿；
-3. 服务端 PUT 白名单里有这一项，落盘测试也绿；
-4. 用最小 react 桩真驱动控件（点开关 → 点「我了解风险，仍然开启」），`fetch` 只看到两次 `GET /status`，**一个 PUT 都没有**。反推得到 `patch` 里确实带了 `dangerFullAccessDecider: true`，但 `configNeeded` 算成了 false。
-
-真凶是 `patchDiffersFromServer()`：它用一张手写的 `pairs` 表判断「这次改动值不值得发请求」，新字段漏登记 → 判定「没有变化」→ 不发请求 → 但 `setSaveState("saved")` 照旧显示「已保存」→ 下次 `/status` 回显把它画回关。
-
-**决定**：
-
-- **在 `pairs` 里补 `["dangerFullAccessDecider", view.dangerFullAccessDecider === true]`**，位置紧跟 `tolerance`，并注明「缺了这一行的后果是拨了开关一个 PUT 都不发」。
-- **新增 `test/danger-approval-save.test.js`（2 条）**：真驱动控件点到底、断言 `fetch` 收到 PUT 且请求体带该字段。两个方向都测——打开（`true`）与关闭（`false`）。关掉那个方向更重要：用户以为已经收回权限，实际服务端还开着。
-
-**为什么**：
-
-- **这是三张表必须同步的第三张**：一个配置项要同时出现在 `DEFAULTS` / zod schema / `/status` 回显 / PUT 白名单 / **`patchDiffersFromServer` 的 pairs 表** 五处。前四处 DEC-089 已经补全，第五处漏了，而这处的失效方式最隐蔽——**界面显示「已保存」**，既没有报错也没有回滚，只是什么也没发生。
-- **渲染测试与白名单测试都测不到它**：前者证明「开关画得对」，后者证明「服务端收到就能存」，中间「客户端到底发没发」无人覆盖。这正是本项目反复出现的「两个端点各自都绿，中间那一段没人看」。
-- **必须断言真实请求，而不是内部变量**：`patchDiffersFromServer` 返回什么不重要，重要的是 `fetch` 有没有被调用。测试因此一路点到 `fetch`，并在文件头写明「fetch 桩必须活到点击之后」——早还原会让请求打到真实网络，flush 的 catch 把错误吞成状态行文案，测试就只看到「没有 PUT」，分不清是没发还是发失败。
-
-**红→绿**：把 `pairs` 那一行删掉再跑新测试，两条全红（实际请求列表里只有两次 `GET`）；补回后全绿。全套 **1014/1014 通过**，`verify-wiring` 与 `build-client --check` 全绿。
-
-**改动文件**：`lib/client-src/16-config-patch-and-format.js`、`lib/client.js`（构建产物）、`test/danger-approval-save.test.js`（新增）、`DECISIONS.md`。
 
 ## DEC-094 `turnStop` 的边界问句缺席时整点降级，不照 fork 的「缺席即 stop」（2026-11-27）
 
@@ -230,6 +224,50 @@
 
 **红→绿**：把 `parse` 改回旧写法时 5 条新断言全红（spec 3 + 引擎 1 + 适配器 1），修复后全绿。全套 **1029/1029 通过**，`build-client --check` 与 `verify-wiring` 全绿。
 
+## DEC-093 新配置项必须同时登记进 `patchDiffersFromServer`，否则拨了也发不出请求（2026-11-26）
+
+**背景**：用户报告「`危险权限申请交给决策模型` 选项，我打开后，去别的页面再回来，发现又是关闭的」。
+
+排查顺序与结论：
+
+1. `config.yml` 里仍是 `dangerFullAccessDecider: false`，mtime 还是 10:02——**一次都没写进去**；
+2. 客户端三处接线（草稿派生 / patch 组装 / 兜底默认值）都在，渲染测试也绿；
+3. 服务端 PUT 白名单里有这一项，落盘测试也绿；
+4. 用最小 react 桩真驱动控件（点开关 → 点「我了解风险，仍然开启」），`fetch` 只看到两次 `GET /status`，**一个 PUT 都没有**。反推得到 `patch` 里确实带了 `dangerFullAccessDecider: true`，但 `configNeeded` 算成了 false。
+
+真凶是 `patchDiffersFromServer()`：它用一张手写的 `pairs` 表判断「这次改动值不值得发请求」，新字段漏登记 → 判定「没有变化」→ 不发请求 → 但 `setSaveState("saved")` 照旧显示「已保存」→ 下次 `/status` 回显把它画回关。
+
+**决定**：
+
+- **在 `pairs` 里补 `["dangerFullAccessDecider", view.dangerFullAccessDecider === true]`**，位置紧跟 `tolerance`，并注明「缺了这一行的后果是拨了开关一个 PUT 都不发」。
+- **新增 `test/danger-approval-save.test.js`（2 条）**：真驱动控件点到底、断言 `fetch` 收到 PUT 且请求体带该字段。两个方向都测——打开（`true`）与关闭（`false`）。关掉那个方向更重要：用户以为已经收回权限，实际服务端还开着。
+
+**为什么**：
+
+- **这是三张表必须同步的第三张**：一个配置项要同时出现在 `DEFAULTS` / zod schema / `/status` 回显 / PUT 白名单 / **`patchDiffersFromServer` 的 pairs 表** 五处。前四处 DEC-089 已经补全，第五处漏了，而这处的失效方式最隐蔽——**界面显示「已保存」**，既没有报错也没有回滚，只是什么也没发生。
+- **渲染测试与白名单测试都测不到它**：前者证明「开关画得对」，后者证明「服务端收到就能存」，中间「客户端到底发没发」无人覆盖。这正是本项目反复出现的「两个端点各自都绿，中间那一段没人看」。
+- **必须断言真实请求，而不是内部变量**：`patchDiffersFromServer` 返回什么不重要，重要的是 `fetch` 有没有被调用。测试因此一路点到 `fetch`，并在文件头写明「fetch 桩必须活到点击之后」——早还原会让请求打到真实网络，flush 的 catch 把错误吞成状态行文案，测试就只看到「没有 PUT」，分不清是没发还是发失败。
+
+**红→绿**：把 `pairs` 那一行删掉再跑新测试，两条全红（实际请求列表里只有两次 `GET`）；补回后全绿。全套 **1014/1014 通过**，`verify-wiring` 与 `build-client --check` 全绿。
+
+**改动文件**：`lib/client-src/16-config-patch-and-format.js`、`lib/client.js`（构建产物）、`test/danger-approval-save.test.js`（新增）、`DECISIONS.md`。
+
+## DEC-092 深色主题下原生下拉弹层白底白字：option 自带底色 + color-scheme 跟宿主（2026-11-26）
+
+**背景**：来自同项目的平行分支 `LeonhardtHUST/dsh-decision-engine`（该分支 `8238003`）。本项目与其共同祖先为 `ff75846`（1.8.3），此后各走各的；这条改动经复审确认在本项目**前置条件逐条成立**，因此按本仓库的分片结构重新落地。
+
+**根因**：不是配色没调好，而是原生 `<select>` 的弹层根本不在页面的绘制上下文里。弹层由浏览器单独绘制，它不继承页面的背景（页面是深色、弹层默认浅色 = 白），选项行能用的颜色只有 `option` 元素自己的 `background-color` / `color`。本面板此前只给 `select` 设了 `background: transparent; color: inherit`：收起态那一格因此贴合宿主主题、看起来完全正常——这正是 bug 藏得深的原因；但弹层里没有底色，文字又是从页面继承来的主文本色，于是深色下变成**白底白字**，只剩浏览器自己上色的高亮行可见。本项目当时全仓既无 `option` 规则、也无 `color-scheme`，三个原生下拉（端点风格、思考模式、匿名统计）都在受害面上。
+
+**决定**（两半必须同时存在）：
+
+1. **选项自带不透明底色与主文本色**：`.de-settings select option{background-color:var(--dsw-alias-bg-layer-2,Canvas);color:var(--dsw-alias-label-primary,CanvasText)}`。fallback 用 Canvas / CanvasText 这一对系统色——浏览器保证它们互相有对比度，令牌改名或缺失时最坏是「不贴合主题」，绝不退化成「看不见」。只写 `var()` 不给 fallback 就是这次 bug 的形态，因此测试把两处 fallback 一起钉住。选 `bg-layer-2` 而不是 `bg-base`：宿主自己把 layer-2 用在浮层上，弹层正是一层浮在页面上的东西。
+2. **`color-scheme` 跟着宿主主题走**：弹层的外框、圆角边缘与滚动条按 `color-scheme` 绘制，只补选项颜色会得到「深色行 + 白色外框」的半吊子效果。写成 `.de-settings select{color-scheme:var(--de-select-scheme,light dark)}`，变量由渲染时写进 `de-settings` 根节点。
+
+**主题探测**：`hostColorScheme()` 造一个 0 尺寸探针挂上宿主的 `--dsw-alias-bg-base`，读**计算值**算亮度，返回 `dark` / `light` / `null`。**刻意不用 `prefers-color-scheme`**：那个只反映操作系统偏好，用户可以在 DSH 里单独切主题，两者不一致时它就会答错——而答错的后果正是这次要修的那个不可读状态。探不到（Node 渲染测试没有 `document`、宿主未定义该令牌、探针被 CSP 拦下）就返回 `null`，调用方**不写这个变量**，让 CSS 的 `light dark` 兜底交回浏览器：不比现状更糟，也绝不猜一个深浅。
+
+**与 fork 的差异**：fork 的规则前缀是 `.de-cfg`、样式表是它自己的 `PANEL_CSS`；本项目是 `.de-settings`、CSS 源在 `lib/client.config.css`（构建期嵌入 `CFG_SECTION_CSS`）。因此只搬规则与探针逻辑，选址按本项目结构。另注意 `client.config.css` 有构建约束：**不允许出现反引号与 `$`**（要嵌进模板字符串），注释里也不能写，测试与 `node scripts/build-client.mjs` 会当场报错。
+
+**验证**：`test/client-ui.test.js` 钉住三条规则（`color-scheme` 变量与两处 option 的 fallback 底/文字色），只写一半会红。探针在 Node 渲染测试里返回 `null`，渲染走 `S.wrap` 原样，既有断言不受影响。
 
 ## DEC-091 ⛔️ 取代 DEC-089 的注册方式：`approval/request` 必须 prepend，否则永远轮不到（2026-11-26）
 
@@ -261,23 +299,6 @@
 
 **改动文件**：`lib/index.js`、`test/sandbox-escalation.test.js`、`DECISIONS.md`。
 
-## DEC-092 深色主题下原生下拉弹层白底白字：option 自带底色 + color-scheme 跟宿主（2026-11-26）
-
-**背景**：来自同项目的平行分支 `LeonhardtHUST/dsh-decision-engine`（该分支 `8238003`）。本项目与其共同祖先为 `ff75846`（1.8.3），此后各走各的；这条改动经复审确认在本项目**前置条件逐条成立**，因此按本仓库的分片结构重新落地。
-
-**根因**：不是配色没调好，而是原生 `<select>` 的弹层根本不在页面的绘制上下文里。弹层由浏览器单独绘制，它不继承页面的背景（页面是深色、弹层默认浅色 = 白），选项行能用的颜色只有 `option` 元素自己的 `background-color` / `color`。本面板此前只给 `select` 设了 `background: transparent; color: inherit`：收起态那一格因此贴合宿主主题、看起来完全正常——这正是 bug 藏得深的原因；但弹层里没有底色，文字又是从页面继承来的主文本色，于是深色下变成**白底白字**，只剩浏览器自己上色的高亮行可见。本项目当时全仓既无 `option` 规则、也无 `color-scheme`，三个原生下拉（端点风格、思考模式、匿名统计）都在受害面上。
-
-**决定**（两半必须同时存在）：
-
-1. **选项自带不透明底色与主文本色**：`.de-settings select option{background-color:var(--dsw-alias-bg-layer-2,Canvas);color:var(--dsw-alias-label-primary,CanvasText)}`。fallback 用 Canvas / CanvasText 这一对系统色——浏览器保证它们互相有对比度，令牌改名或缺失时最坏是「不贴合主题」，绝不退化成「看不见」。只写 `var()` 不给 fallback 就是这次 bug 的形态，因此测试把两处 fallback 一起钉住。选 `bg-layer-2` 而不是 `bg-base`：宿主自己把 layer-2 用在浮层上，弹层正是一层浮在页面上的东西。
-2. **`color-scheme` 跟着宿主主题走**：弹层的外框、圆角边缘与滚动条按 `color-scheme` 绘制，只补选项颜色会得到「深色行 + 白色外框」的半吊子效果。写成 `.de-settings select{color-scheme:var(--de-select-scheme,light dark)}`，变量由渲染时写进 `de-settings` 根节点。
-
-**主题探测**：`hostColorScheme()` 造一个 0 尺寸探针挂上宿主的 `--dsw-alias-bg-base`，读**计算值**算亮度，返回 `dark` / `light` / `null`。**刻意不用 `prefers-color-scheme`**：那个只反映操作系统偏好，用户可以在 DSH 里单独切主题，两者不一致时它就会答错——而答错的后果正是这次要修的那个不可读状态。探不到（Node 渲染测试没有 `document`、宿主未定义该令牌、探针被 CSP 拦下）就返回 `null`，调用方**不写这个变量**，让 CSS 的 `light dark` 兜底交回浏览器：不比现状更糟，也绝不猜一个深浅。
-
-**与 fork 的差异**：fork 的规则前缀是 `.de-cfg`、样式表是它自己的 `PANEL_CSS`；本项目是 `.de-settings`、CSS 源在 `lib/client.config.css`（构建期嵌入 `CFG_SECTION_CSS`）。因此只搬规则与探针逻辑，选址按本项目结构。另注意 `client.config.css` 有构建约束：**不允许出现反引号与 `$`**（要嵌进模板字符串），注释里也不能写，测试与 `node scripts/build-client.mjs` 会当场报错。
-
-**验证**：`test/client-ui.test.js` 钉住三条规则（`color-scheme` 变量与两处 option 的 fallback 底/文字色），只写一半会红。探针在 Node 渲染测试里返回 `null`，渲染走 `S.wrap` 原样，既有断言不受影响。
-
 ## DEC-090 连续慢调用在「统计与对比」tab 上报警：tab 图标 + 内容顶部横幅（2026-11-26）
 
 **背景**：用户要求「如果连续多次出现一次调用耗时超过 10s 的情况，需要在 tab title 右边显示一个 warning icon，并且在 tab 内容的顶部说明这个情况」。经确认：落点是**插件详情页的「统计与对比」tab**（不是会话里的「决策」tab——那条路的宿主 `ViewTabLabel` 只渲染纯文本 label，塞不进真正的图标，只能退化成标题末尾的字符）；连续次数取 **5 次**，阈值**固定 10s**、不做成配置项。
@@ -308,7 +329,6 @@
 
 **改动文件**：`lib/slow-calls.js`（新增）、`lib/index.js`、`lib/client-src/31-config-page-state.js`、`lib/client-src/38-config-page-render.js`、`lib/client-src/04-i18n-misc-dictionary.js`、`lib/client-src/06-i18n-template-dictionary.js`、`lib/client.config.css`、`lib/client.js`（构建产物）、`test/slow-calls.test.js`（新增）、`test/slow-call-ui.test.js`（新增）、`test/client-ui.test.js`、`DECISIONS.md`。
 
-
 ## DEC-089 危险权限申请（danger-full-access）交决策模型：接管 approval/request，只放行不拒绝（2026-11-26）
 
 **背景**：用户报告「已经开了自治（人工审核比例=autonomous）、工具授权也调到 enforce，但 `danger-full-access` 的权限申请还是经常弹出来」，并希望把这类请求做成可选项：打开后由决策模型判断是否放行，同时打开时弹一次风险与免责警告。
@@ -337,10 +357,6 @@
 
 **改动文件**：`lib/sandbox-escalation.js`（新增）、`lib/index.js`、`lib/client-src/04-i18n-misc-dictionary.js`、`15-config-values-and-url.js`、`16-config-patch-and-format.js`、`31-config-page-state.js`、`32-config-page-save.js`、`35-config-page-guard-items.js`、`lib/client.config.css`、`lib/client.js`（构建产物）、`config.example.yml`、`README.md`、`README.zh.md`、`test/sandbox-escalation.test.js`（新增）、`test/danger-approval-ui.test.js`（新增）、`test/save-path.test.js`、`DECISIONS.md`。
 
-
-
-
-
 ## DEC-088 人工审核比例控件重做：去掉贯穿圆点的横线，配色交回宿主语义令牌（2026-11-25）
 
 **背景**：用户指出「人工审核比例」UI 不够优雅——配色用的是硬编码的 `#818cf8` 圆点 / `#6366f1` 实心，且一条横线穿过所有未选中圆点。两处问题都在 `ToleranceSlider` 的内联样式里：轨道 `.toleranceRail` 绝对定位画一条灰线，四个档位是「圆点 + 标签」，线从圆点正中穿过。这个控件在配置页与「决策」会话页共用，后者不在 `.de-settings` 外壳里，走不到配置页的样式源。
@@ -361,7 +377,43 @@
 
 **改动文件**：`lib/client-src/15-config-values-and-url.js`、`10-styles-shell-and-controls.js`、`11-styles-points-and-charts.js`、`19-decisions-view-state.js`、`35-config-page-guard-items.js`、`lib/client.config.css`、`lib/client.js`（构建产物）、`test/tolerance-design.test.js`（新增）、`test/client-ui.test.js`、`test/client-decisions-view.test.js`、`DECISIONS.md`。
 
+## DEC-087 统计与对比页按 DEC-070 的视觉系统重做，两页共用 de-settings 外壳（2026-11-25）
 
+**背景**：DEC-070（以及其后的 DEC-082 / DEC-084）把「配置」页重构成了语义变量 + 12 列行网格 + 分组细线的克制系统，但「统计与对比」tab 没有跟进。真机上切 tab 就能看出两页是两套设计：统计页根节点没有 `de-settings` class，整页落在样式表作用域之外；每个区块是一张自带 `rgba(128,128,128,.04)` 底色和边框的卡片，表头与单元格各自内联硬编码灰与绿，`汇总` / `裁决统计` 的指标格是另一套圆角盒子，时间范围预设是一组胶囊按钮——和配置页的线框 picker 语言相反。用户明确指出两者 UI 有差异。
+
+**决定**：
+
+- **两页共用一个 `de-settings` 外壳**：`tab === "stats"` 时根节点 className 改成 `de-settings de-stats`；`de-stats` 只是统计页专属规则的作用域标记。插件市场链接与 tab 栏也改为挂 `de-settings__site-link` / `de-settings__tabs` 类名，去掉 `S.siteLink` / `S.tabBar` / `S.tab()` 的内联色值。共享令牌（`--de-space-*` / `--de-border` / `--de-accent` / `--de-text` / `--de-muted`）的入口从此只有一个。
+- **区块节奏与配置页一致**：新增 `statsSection` / `statsMetric` / `statsNotice` / `statsTable` 四个纯渲染构件（26 分片顶部）。区块用 `.de-stats__section`，相邻块之间一条 `--de-border` 顶边细线（和配置页 `.de-cfg__section + .de-cfg__section` 同一条规则），不再各自画卡片；标题是 `.de-stats__title`，解释文字是 `.de-stats__sub` / `.de-stats__hint` / `.de-stats__meta`，层级靠字号、字重和留白承担。
+- **离散控件语言统一**：时间范围预设从 `S.tabItem(active)` 胶囊改成 `button[aria-pressed]` 线框按钮组 `.de-stats__presets`，与配置页的 provider / 模型 / 密钥保存位置 picker（DEC-082 / DEC-084）视觉一致：选中态由样式源用 `--de-accent` 反色绘制，`aria-pressed` 承担语义。图例按钮加 `de-stats__legend` 类名以便与预设按钮区分（两者都是 `button[aria-pressed]`）。
+- **表格与指标格只走类名**：表头 `.de-stats__th`、单元格 `.de-stats__td`、名称列 `--name`、节省列 `--saved`；裁决计数改用 `statsMetric` + `tone`（allow/ask/reject 的语义色由 CSS 从 `--dsw-alias-label-*` 取），不再在渲染函数里写 `#7dd3a0` / `#f5b26b` / `#e8797f`。
+- **提示条分三种语气**：`.de-stats__notice` 中性说明、`.de-stats__notice--warn` 误读警告（无观察模式记录 / 含历史推算数据）、`.de-stats__notice--error` 读取失败与渲染失败。旧的错误红框卡片与虚线脚注框消失。
+- **删除双重实现**：bundle 里 `S.statsTable` / `S.statsTh` / `S.statsTd` / `S.statsNameTd` / `S.savedTd` / `S.statsCards` / `S.statsCard*` / `S.tabBar` / `S.tab()` / `S.tabItem` / `S.statsWrap` / `S.siteLink` / `S.chartTrendBlock` / `S.chartTrendLabel` 这些键全部不再使用，从分片里删除；配置页的真实来源始终是 `lib/client.config.css`，改那里才生效。`S.statsNote` 保留给会话里的「决策」视图（它不在 de-settings 作用域内）。
+- **i18n 随行补齐**：新增区块标题「汇总」→ Summary、「走势」→ Trend、「口径说明」→ Method，避免英文界面残留中文。
+
+**为什么**：
+
+- **样式作用域是根 class 决定的**：配置页的整套视觉都写在 `.de-settings ...` 后代选择器下，统计页不挂这个 class 就等于主动退出样式系统；只改统计页内部的 CSS 而不统一外壳，tab 栏和链接仍是另一套颜色，用户切 tab 的割裂感不会消失。
+- **两处定义同一套控件必然漂移**：DEC-082 / DEC-084 已经把 picker 的语言定为线框按钮，统计页再保留胶囊预设按钮，用户要在同一面板里学两种控件语义。共用一个 CSS 规则也避免以后改一处忘另一处。
+- **渲染函数里的 hex/rgba 是主题切换的隐患**：宿主浅色/深色主题靠 `--dsw-alias-*` 别名切换，任何内联色值都会盖过它——旧统计页的浅灰卡片在浅色主题下几乎与背景同色，绿色节省数字在深色主题下又过亮。颜色语义下放给 CSS 是唯一能两主题都对的做法。
+- **四个小构件只负责摆放，不碰口径**：统计数字怎么算全部在服务端（lib/stats.js），前端重排只改 DOM 结构，不动任何计算、文案、条件分支——把视觉重构限制在「怎么摆」，回归面最小。
+
+**被否决的方案**：
+
+- **只把统计页的 rgba 换成语义变量、保留卡片结构**：否决。两页的根本差异是层级与节奏（卡片 vs 细线分组），换色不改结构仍然一眼看出是两套设计。
+- **保留 `de-settings` 但给统计 tab 单独再写一份 CSS 变量**：否决。那是两份令牌各自漂移，DEC-070 立「唯一可编辑样式源」的意义就没了。
+- **把时间范围改成 `<select>` 下拉**：否决。DEC-082 的教训是下拉把「有哪些、选了谁」藏起来，和「一眼看清」的目标冲突。
+- **改产物 `lib/client.js` 而不是分片**：否决。DEC-083 之后产物由 `node scripts/build-client.mjs` 生成，直接改产物会在 `build-client --check` 里判为漂移。
+
+**验证**：
+
+- 先写 `test/stats-design.test.js` 7 条设计验收（外壳 class、区块节奏、预设按钮语义、零内联硬编码配色、CSS 令牌、类名化的指标/表格/通知），实现前 **7/7 红**（失败原因均为行为缺失：根节点无 `de-settings`、无 `de-stats__section`、无 `aria-pressed` 预设、仍有 rgba/hex、类名计数器为 0），实现后 **7/7 绿**。
+- `node --test test/`：**930/930 通过**（基线 923 + 新增 7）。红→绿途中暴露的 3 类回归全部修掉：新增区块标题漏登记英文（i18n 覆盖测试红）、图例按钮与时间范围预设同为 `button[aria-pressed]` 被测试混选（给图例加 `de-stats__legend` 类名并在测试里过滤）、英文界面残留中文。
+- `node scripts/verify-wiring.mjs` 全部通过；`node scripts/build-client.mjs --check` 无漂移；`node --check lib/client.js` 通过。
+- 视觉核对：用无头 Chrome 分别渲染两页静态快照截图，确认 tab 下划线、分组细线、按钮与表格字体一致（临时脚本已删，不入仓库）。
+- 所有改动分片均 ≤ 500 行（最大 392 行）。
+
+**改动文件**：`lib/client.config.css`（统计页样式区 + 共享外壳规则）、`lib/client-src/26-stats-tab-props.js`（四个构件 + 标题/范围/汇总重写）、`27-stats-tab-trend.js`、`28-stats-tab-verdicts.js`、`29-stats-tab-breakdown.js`（区块类名化）、`25-chart-render-savings.js`（渲染失败壳）、`24-chart-render-ranking.js`（图例类名）、`17-decision-table.js`（排序表头）、`38-config-page-render.js`（共用外壳）、`10-` / `11-` / `12-` / `13-styles-*.js`（删双重实现）、`03-i18n-stats-dictionary.js`（三个区块标题）、`lib/client.js`（构建产物）、`test/stats-design.test.js`（新增）、`test/client-ui.test.js`（图例按钮过滤）、`DECISIONS.md`。
 
 ## DEC-086 决策模型参与点三态按钮：以 aria-pressed 逃出通用 !important 覆盖，样式交回 CSS（2026-11-25）
 
@@ -405,45 +457,6 @@
 
 - **只在前两处派生表里补一行 `telemetryLevel`**：否决。它能让这次测试变绿，但三份字段表仍然并存，下一个新配置项照样漏——而且漏在哪一处，表现各不相同（显示错 / 保存后回弹）。
 - **把 `patchDiffersFromServer` 也并入派生函数**：否决。它比的是「界面值 vs 服务端生效值」，与「由服务端派生草稿」方向相反，合并会让两边都不好读。
-## DEC-087 统计与对比页按 DEC-070 的视觉系统重做，两页共用 de-settings 外壳（2026-11-25）
-
-**背景**：DEC-070（以及其后的 DEC-082 / DEC-084）把「配置」页重构成了语义变量 + 12 列行网格 + 分组细线的克制系统，但「统计与对比」tab 没有跟进。真机上切 tab 就能看出两页是两套设计：统计页根节点没有 `de-settings` class，整页落在样式表作用域之外；每个区块是一张自带 `rgba(128,128,128,.04)` 底色和边框的卡片，表头与单元格各自内联硬编码灰与绿，`汇总` / `裁决统计` 的指标格是另一套圆角盒子，时间范围预设是一组胶囊按钮——和配置页的线框 picker 语言相反。用户明确指出两者 UI 有差异。
-
-**决定**：
-
-- **两页共用一个 `de-settings` 外壳**：`tab === "stats"` 时根节点 className 改成 `de-settings de-stats`；`de-stats` 只是统计页专属规则的作用域标记。插件市场链接与 tab 栏也改为挂 `de-settings__site-link` / `de-settings__tabs` 类名，去掉 `S.siteLink` / `S.tabBar` / `S.tab()` 的内联色值。共享令牌（`--de-space-*` / `--de-border` / `--de-accent` / `--de-text` / `--de-muted`）的入口从此只有一个。
-- **区块节奏与配置页一致**：新增 `statsSection` / `statsMetric` / `statsNotice` / `statsTable` 四个纯渲染构件（26 分片顶部）。区块用 `.de-stats__section`，相邻块之间一条 `--de-border` 顶边细线（和配置页 `.de-cfg__section + .de-cfg__section` 同一条规则），不再各自画卡片；标题是 `.de-stats__title`，解释文字是 `.de-stats__sub` / `.de-stats__hint` / `.de-stats__meta`，层级靠字号、字重和留白承担。
-- **离散控件语言统一**：时间范围预设从 `S.tabItem(active)` 胶囊改成 `button[aria-pressed]` 线框按钮组 `.de-stats__presets`，与配置页的 provider / 模型 / 密钥保存位置 picker（DEC-082 / DEC-084）视觉一致：选中态由样式源用 `--de-accent` 反色绘制，`aria-pressed` 承担语义。图例按钮加 `de-stats__legend` 类名以便与预设按钮区分（两者都是 `button[aria-pressed]`）。
-- **表格与指标格只走类名**：表头 `.de-stats__th`、单元格 `.de-stats__td`、名称列 `--name`、节省列 `--saved`；裁决计数改用 `statsMetric` + `tone`（allow/ask/reject 的语义色由 CSS 从 `--dsw-alias-label-*` 取），不再在渲染函数里写 `#7dd3a0` / `#f5b26b` / `#e8797f`。
-- **提示条分三种语气**：`.de-stats__notice` 中性说明、`.de-stats__notice--warn` 误读警告（无观察模式记录 / 含历史推算数据）、`.de-stats__notice--error` 读取失败与渲染失败。旧的错误红框卡片与虚线脚注框消失。
-- **删除双重实现**：bundle 里 `S.statsTable` / `S.statsTh` / `S.statsTd` / `S.statsNameTd` / `S.savedTd` / `S.statsCards` / `S.statsCard*` / `S.tabBar` / `S.tab()` / `S.tabItem` / `S.statsWrap` / `S.siteLink` / `S.chartTrendBlock` / `S.chartTrendLabel` 这些键全部不再使用，从分片里删除；配置页的真实来源始终是 `lib/client.config.css`，改那里才生效。`S.statsNote` 保留给会话里的「决策」视图（它不在 de-settings 作用域内）。
-- **i18n 随行补齐**：新增区块标题「汇总」→ Summary、「走势」→ Trend、「口径说明」→ Method，避免英文界面残留中文。
-
-**为什么**：
-
-- **样式作用域是根 class 决定的**：配置页的整套视觉都写在 `.de-settings ...` 后代选择器下，统计页不挂这个 class 就等于主动退出样式系统；只改统计页内部的 CSS 而不统一外壳，tab 栏和链接仍是另一套颜色，用户切 tab 的割裂感不会消失。
-- **两处定义同一套控件必然漂移**：DEC-082 / DEC-084 已经把 picker 的语言定为线框按钮，统计页再保留胶囊预设按钮，用户要在同一面板里学两种控件语义。共用一个 CSS 规则也避免以后改一处忘另一处。
-- **渲染函数里的 hex/rgba 是主题切换的隐患**：宿主浅色/深色主题靠 `--dsw-alias-*` 别名切换，任何内联色值都会盖过它——旧统计页的浅灰卡片在浅色主题下几乎与背景同色，绿色节省数字在深色主题下又过亮。颜色语义下放给 CSS 是唯一能两主题都对的做法。
-- **四个小构件只负责摆放，不碰口径**：统计数字怎么算全部在服务端（lib/stats.js），前端重排只改 DOM 结构，不动任何计算、文案、条件分支——把视觉重构限制在「怎么摆」，回归面最小。
-
-**被否决的方案**：
-
-- **只把统计页的 rgba 换成语义变量、保留卡片结构**：否决。两页的根本差异是层级与节奏（卡片 vs 细线分组），换色不改结构仍然一眼看出是两套设计。
-- **保留 `de-settings` 但给统计 tab 单独再写一份 CSS 变量**：否决。那是两份令牌各自漂移，DEC-070 立「唯一可编辑样式源」的意义就没了。
-- **把时间范围改成 `<select>` 下拉**：否决。DEC-082 的教训是下拉把「有哪些、选了谁」藏起来，和「一眼看清」的目标冲突。
-- **改产物 `lib/client.js` 而不是分片**：否决。DEC-083 之后产物由 `node scripts/build-client.mjs` 生成，直接改产物会在 `build-client --check` 里判为漂移。
-
-**验证**：
-
-- 先写 `test/stats-design.test.js` 7 条设计验收（外壳 class、区块节奏、预设按钮语义、零内联硬编码配色、CSS 令牌、类名化的指标/表格/通知），实现前 **7/7 红**（失败原因均为行为缺失：根节点无 `de-settings`、无 `de-stats__section`、无 `aria-pressed` 预设、仍有 rgba/hex、类名计数器为 0），实现后 **7/7 绿**。
-- `node --test test/`：**930/930 通过**（基线 923 + 新增 7）。红→绿途中暴露的 3 类回归全部修掉：新增区块标题漏登记英文（i18n 覆盖测试红）、图例按钮与时间范围预设同为 `button[aria-pressed]` 被测试混选（给图例加 `de-stats__legend` 类名并在测试里过滤）、英文界面残留中文。
-- `node scripts/verify-wiring.mjs` 全部通过；`node scripts/build-client.mjs --check` 无漂移；`node --check lib/client.js` 通过。
-- 视觉核对：用无头 Chrome 分别渲染两页静态快照截图，确认 tab 下划线、分组细线、按钮与表格字体一致（临时脚本已删，不入仓库）。
-- 所有改动分片均 ≤ 500 行（最大 392 行）。
-
-**改动文件**：`lib/client.config.css`（统计页样式区 + 共享外壳规则）、`lib/client-src/26-stats-tab-props.js`（四个构件 + 标题/范围/汇总重写）、`27-stats-tab-trend.js`、`28-stats-tab-verdicts.js`、`29-stats-tab-breakdown.js`（区块类名化）、`25-chart-render-savings.js`（渲染失败壳）、`24-chart-render-ranking.js`（图例类名）、`17-decision-table.js`（排序表头）、`38-config-page-render.js`（共用外壳）、`10-` / `11-` / `12-` / `13-styles-*.js`（删双重实现）、`03-i18n-stats-dictionary.js`（三个区块标题）、`lib/client.js`（构建产物）、`test/stats-design.test.js`（新增）、`test/client-ui.test.js`（图例按钮过滤）、`DECISIONS.md`。
-
-
 
 ## DEC-084 模型 / 密钥保存位置 picker 同样改成 grid 线框按钮（2026-11-25）
 
@@ -467,7 +480,6 @@
 
 - **把模型 grid 塞进右侧 control 区**：否决。模型候选可能很多，右侧只有 5/12 列宽，会重演 tolerance 滑块竖排事故（那条的回归守卫仍在）。按钮必须像 provider 一样占位整行、放在标题与说明之间。
 - **custom 也改成纯按钮网格**：否决，理由同上（issue #2）。
-
 
 ## DEC-083 把 8355 行的 client.js 拆成 lib/client-src 分片，构建期拼回单文件 bundle（2026-11-25）
 
@@ -533,7 +545,6 @@
 - **保留 `<select>`、只在旁边加「已配置」列表**：否决。查看与切换仍要两步，没解决用户要的「一眼看清」。
 - **用前端 key 输入框内容或顶层 `view.keyConfigured` 判断角标**：否决。前者可能是未提交的草稿，后者只是「生效 provider」的状态，都不能回答「这家 provider 到底配没配 key」。
 
-
 ## DEC-081 模型级 capabilities 覆盖 provider 级：同一家不同模型可以有不同脾气（2026-11-25）
 
 **背景**：用户给出 decisionmodels.io 的模型说明：s1-fast 是快速文本模型，s1-pro 处理较难判断且每次最多收三道题，s1-vision 接受图片。此前 DEC-079 的 `maxQuestions` 写在 provider 层（decisionmodels 填 1，取默认模型 s1-fast 的保守值），DEC-078 的 `capabilities` 也只写在 provider 层。这与事实冲突：上限与能力都是**模型**属性——把 1 套到 s1-pro 上会让它被无谓拆成四发，把 `thinkMode:false` 写死在 provider 层则挡住「某款模型重开该字段」的可能。用户要求：把 capabilities 加进 `models` 数组每个对象的配置里，模型的配置 override provider 的配置。
@@ -574,7 +585,6 @@
 
 **改动文件**：`lib/providers.json`（decisionmodels 模型改成对象写法 + 各模型能力）、`lib/provider-presets.js`（`modelDefsOf` + `effectiveCapabilities` + `modelCapabilities`）、`lib/providers.js`（三个 resolve 分支按模型合并、catalog 下发 `modelCapabilities`）、`lib/wire-protocol.js`（读生效 `supportsThinkMode`）、`lib/client.js`（`capabilityOf` 按选中模型取值）、`test/model-capabilities.test.js`（新增）、`test/question-batching-route.test.js`、`test/client-ui.test.js`、`test/providers.test.js`、`README.md`、`README.zh.md`、`config.example.yml`、`DECISIONS.md`。
 
-
 ## DEC-080 配置页「删除配置」按钮：只删该 provider 的 API Key，两处存储按当前位置清（2026-11-25）
 
 **背景**：用户多处配置过 key 后，没有界面入口把某一家已经配好的 key 撤销——只能去 `~/.dsh/.credentials.yaml` 手删 refs 项，或手改 `config.yml`，而 key 存在哪一处还取决于 `keyStorage`，用户根本不知道该改哪个文件。用户明确要求：在配置页「连接方式」分组、连接方式下方显示一个删除配置按钮，删除该配置；并在确认范围时选择「只删除 API Key」（模型 / 地址 / 变量名等其它设置保留）。
@@ -609,9 +619,6 @@
 - `node --test --test-concurrency=1 test/`：**899 项 / 899 通过 / 0 失败**（基线 889 + 新增 10）。`node scripts/verify-wiring.mjs`：全部接线检查通过。
 
 **改动文件**：`lib/index.js`（新增 DELETE `/config/key` 路由）、`lib/client.js`（`deleteKey()` + 连接方式分组的删除行 + 中英文案）、`test/delete-key-route.test.js`（新增）、`test/client-ui.test.js`、`DECISIONS.md`。
-
-
-
 
 ## DEC-079 按「单次请求的题目上限」拆题：decisionmodels 的 s1-fast 只收 1 道（2026-11-25）
 
@@ -693,7 +700,6 @@
 
 **改动文件**：`lib/provider-presets.js`（新增 `capabilitiesOf()`，`capabilities` 归一 + `supportsThinkMode` 别名）、`lib/providers.js`（`resolveProvider` 三个分支与 `providerCatalog()` 下发 `capabilities`）、`lib/client.js`（`capabilityOf()` + 「思考模式」行按能力禁用与说明 + 英文文案）、`lib/providers.json`（`decisionmodels` 改用 `capabilities: { thinkMode: false }`）、`test/protocols.test.js`、`test/client-ui.test.js`、`README.md`、`README.zh.md`、`config.example.yml`、`DECISIONS.md`。
 
-
 ## DEC-077 新增 OpenAI Decisions API 预设，并把线协议拆成独立模块（2026-11-25）
 
 **背景**：用户要求把 OpenAI 的 Decisions API（https://developers.openai.com/api/docs/guides/decisions）接成内置预设。它和现有的 System One 系端点**三样都不同**：请求体（`input` 而不是 `state`，`questions` 是带 `name` 的数组而不是对象）、题型名（`noul` 对应 `predicate`）、答案形状（`answers` 是数组，靠 `name` 认领，而不是按 id 索引的对象）。上一个提交（041a2c9，Google AI Studio）已经在 `providers.js` 里加了 `protocol` 字段与 `buildHeaders` / `buildRequestBody` 的分支，但当时没有答案归一这一半。
@@ -729,7 +735,6 @@
 
 **改动文件**：`lib/wire-protocol.js`（新增）、`lib/protocols/openai-decisions.js`（新增）、`lib/providers.js`（协议实现搬走，改为再导出）、`lib/providers.json`（新增预设）、`lib/index.js`（`classify()` 改用 `readAnswers`）、`test/protocols.test.js`（新增）、`test/openai-protocol-route.test.js`（新增）、`test/providers.test.js`、`scripts/verify-wiring.mjs`、`config.example.yml`、`README.md`、`README.zh.md`、`docs/lessons/openai-decisions-wire-format.md`（新增）、`DECISIONS.md`。
 
-
 ## DEC-076 状态信息与诊断结果跟着「测试端点」进「连接方式」分组，页脚只剩保存状态（2026-11-25）
 
 **背景**：DEC-051 把配置页拆成四组可折叠分组时，「测试端点」按钮被移进了「连接方式」组的最后一项，但它的**结果**——紧凑状态信息（提供方 / 端点 / 模型 / 超时 / 请求次数 / 密钥来源）与 `msg` 诊断结果（`端点连通 ✅ ...` 或失败原因）——仍留在页脚。于是出现「按钮在组里、结果显示在页面最底部」的割裂：用户配完地址点测试，得跨半个页面去对照；更糟的是**「连接方式」一旦收起，刚测出的结果就完全看不见了**，而这一组恰恰是用户配完就会折起来的那一组。用户明确要求：整个测试结果那一段都要跟着挪过去。
@@ -759,47 +764,6 @@
 
 **改动文件**：`lib/client.js`（`connectionItems` 新增 2f/2g，`footerItems` 删除 4h 与 `msg`，页脚注释改写）、`test/client-ui.test.js`（`SLOTS.msg` + 用例改写）、`DECISIONS.md`。
 
-
-
-## DEC-074 内置 provider 抽象成 `lib/providers.json`（一个 provider 一个对象，`models` 数组即多个可用模型）（2026-11-24）
-
-**背景**：provider 的地址、端点风格、密钥字段名、默认模型原先写在 `lib/providers.js` 的 `PROVIDER_PRESETS` 字面量里，而「哪些字段要落进配置」又散在 `lib/index.js` 的 `DEFAULTS`、`Config` schema、保存白名单、`persistKeys` 槽位、`buildKeyStatus` 五处逐个列举。于是「加一家服务」等于改 8+ 处代码，漏一处就是静默失效（面板能填、保存时被丢掉；或字段名撞车导致切换 provider 互相覆盖）。用户要求：把内置 provider 抽象成 JSON，每个 provider 是数组里的一个对象，一家服务支持多个模型就写进对象里的数组，以后加自定义 provider 只改 JSON。
-
-**决定**：
-
-- **数据文件 `lib/providers.json`**：顶层数组，每个元素一个 provider，顺序即设置界面下拉顺序。字段：`id`（必填）/`label`、`labelEn`/`baseUrl`/`endpointStyle`/`apiKeyEnv`、`legacyApiKeyEnvs`/`keyField`、`modelField`、`keyEnvField`/`models`（该服务可用的模型，空数组 = 不限定）/`defaultModel`/`requiresModel`/`hint`、`hintEn`/`default`/`customizable`，以及只给老记录用的兼容标记（`legacyBaseUrlField`、`legacyKeyField`、`legacyKeyEnvOverride`、`legacyKeyEnvField`、`legacyModelDefault`、`typedModelsOnly`）。
-- **数据层单独一个文件 `lib/provider-presets.js`**（零依赖，只读同目录 JSON 一次）：`parseProviderPresets()` 把数组归一成运行时清单，`PROVIDER_LIST` 是加载即用的结果。`providers.js` 只保留「请求怎么构造、端点怎么拼」，并把 `ENDPOINT_STYLES` / `parseProviderPresets` 原样再导出，对外 API 不变。
-- **只有 `id` 必填，其余可推导**：`keyField`/`modelField`/`keyEnvField` 缺省按 id 推导（`my-gateway` → `myGatewayApiKey` / `myGatewayModel` / `myGatewayApiKeyEnv`），`apiKeyEnv` 缺省为 `MY_GATEWAY_API_KEY`，`label`/`labelEn` 缺省为 id，`defaultModel` 缺省取 `models[0]`，`endpointStyle` 缺省 `auto`。所以新增一家服务的最小写法是三行：`{ "id", "baseUrl", "models" }`。
-- **坏数据在加载时抛错**：重复 id、两个 provider 共用同一个配置字段、id 不合 `[a-z0-9-]`、空数组、`default: true` 多于一条，一律直接抛。写坏的 JSON 会让插件起不来——这比「切过去没地址 / 没 key」的静默失效好。
-- **代码里不再按 id 特判**：`if (id === "custom")` 改为预设的 `customizable` 标记；历史字段兼容改为数据里的 `legacyBaseUrlField` / `legacyKeyField` / `legacyKeyEnvOverride`；`typedModelsOnly`、`legacyModelDefault` 同理。`DEFAULT_PROVIDER` 取 `"default": true` 的那一条。
-- **`lib/index.js` 的字段清单改为从数据推导**：`DEFAULTS`、`Config` schema、保存白名单、`persistKeys` 槽位、`rawModels`、`buildKeyStatus` 全部由 `PROVIDER_PRESETS` 生成，新增 provider 三格自动出现。
-- **`models` 成为 canonical 字段**，`knownModels` 保留为同一份数据的兼容别名（外部脚本/旧测试在用）。
-- **英文文案也走数据**：`providerCatalog()` 一直下发 `labelEn`/`hintEn`，客户端新增 `providerText()` 按语言取；`/status` 补 `providerLabelEn`。于是新增 provider 只写 JSON 的中英两栏，不必再到 `lib/client.js` 的 `EN_LABELS` 里补两行——那份镜像表已经漂移过一次（perplexity / openrouter 的 hint 从没登记）。
-
-**为什么**：
-
-- **为什么是 JSON 而不是 YAML**：YAML 需要新依赖（本插件目标之一是零运行时依赖），而 `JSON.parse` 是内置的；且 JSON 不允许注释、不允许隐式类型，正好避免「`true` 是字符串还是布尔」这类在自研 YAML 子集里踩过的坑。
-- **为什么用 `readFileSync` 而不是 `require("./providers.json")`**：`require` 的 JSON 缓存会让「同进程里改数据再断言」永远读到旧值，测试无法覆盖解析与校验；ESM 的 JSON 导入语法（`assert` / `with`）在 Node 20.3 与 22 之间不兼容，与 `engines.node: >=20.3.0` 冲突。`readFileSync` 在模块加载时只跑一次，不在请求路径上。
-- **为什么校验放数据层而不是 `resolveProvider`**：数据错误是**启动期**问题，应当在加载时就炸；`resolveProvider` 在每次决策的热路径上，那里抛错会把一次「配置坏了」放大成每步都失败，而守卫是 fail-open 的，结果仍是静默。
-- **为什么拆出 `provider-presets.js`**：`providers.js` 在改动前已 1038 行，超过「单文件 500 行」的预算；再往里塞 190 行归一与校验只会更难定位。按职责拆（数据 vs 线协议）后 `providers.js` 875 行、数据层 186 行，且数据层可脱离线协议单独测。
-- **为什么保留 `knownModels` 别名**：`scripts/`、`bench/` 与既有测试按这个名字读；同时保留 `models` 与 `knownModels` 两个名字是唯一的重复，注释里写清「同一份数据」，不引入第二个真相源。
-
-**被否决的方案**：
-
-- **把 `default: true` 也留给代码（硬编码默认 provider）**：否决。这样「换默认 provider」仍要改代码，与「只改 JSON」的承诺不一致；且新增 `default` 标记后测试可以断言「恰好一条」。
-- **允许 `label`/`hint` 缺省为空串，让界面回落到 id**：否决。缺省文案会让下拉出现空白项，用户以为是加载失败；统一回落到 id 至少可读。
-- **两个字段名撞车时只警告不抛错**：否决。撞车的后果是「切到 A 再切回 B，B 的值被 A 覆盖」——最典型也最难自查的一类静默失效，必须在加载时就拒绝。
-- **支持用户自己的 `providers.json` 覆盖（`~/.dsh/plugins/<dir>/providers.json` 合并内置）**：本次不做。用户当前要的是「改内置数据」，而运行时合并要定义「覆盖 / 追加 / 删除」三种语义与冲突优先级，还会让「你的配置为什么和文档不符」变成常态。`custom` provider 已经覆盖了「接任意服务」的场景；真要多家自定义，值得单独设计一次。
-- **把 provider 定义挪进 `config.yml`**：否决。`config.yml` 是**用户**配置（会被面板读改写），provider 定义是**插件**数据（随包发布、随版本更新）；混在一起会让升级覆盖用户改动，或让用户改动被升级冲掉。
-
-**验证**：
-
-- `test/provider-json-catalog.test.js`（新增 3 项）：**复制一份 `lib/` 到临时目录**，往副本的 `providers.json` 里追加一个 `my-gateway`（一家服务三个模型），再真的加载副本的 `lib/index.js`，断言 ① `Config` 能解析 `myGatewayModel` / `myGatewayApiKey` / `myGatewayApiKeyEnv`；② `resolveProvider` 拼出地址 `/systemone`、留空时回落 `m-large`（JSON 里填的显式值），`apiKeyEnv` 推导为 `MY_GATEWAY_API_KEY`；③ `providerCatalog` 的 label/labelEn/models/字段名/requiresModel 全部正确；④ 默认 provider 不受追加影响。另两项分别验证「改 `default` 标记就换默认 provider」与「重复 id 让加载失败并说明原因」。
-- `test/providers.test.js`（新增 5 项）：JSON 与运行时清单同源、`models` ↔ `knownModels` 同源、`default`/`customizable` 各恰好一条、`parseProviderPresets` 的最小条目推导出全部字段、坏数据（重复 id / 字段撞车 / 非法 id / 空数组）抛错。既有 59 项全部保持绿色（行为逐字不变）。
-- `test/client-i18n.test.js`（新增 1 项）：只存在于 catalog 里的 `acme`（中文 label + `labelEn`，`EN_LABELS` 里没有登记），英文界面显示 `Acme Gateway` 与 `A self-hosted gateway`，且不出现中文 label/hint。
-- `node --test test/`：**800 项 / 800 通过 / 0 失败**（改前 792 项全绿；本次新增 8 项）。`node scripts/verify-wiring.mjs`：全部接线检查通过。
-
-**改动文件**：`lib/providers.json`（新增，143 行）、`lib/provider-presets.js`（新增，186 行）、`lib/providers.js`（预设字面量删除、`customizable`/`legacy*`/`typedModelsOnly` 改为读数据、`providerCatalog` 下发 `models`）、`lib/index.js`（`DEFAULTS`、`Config` schema、保存白名单、`persistKeys`、`rawModels`、模型清单过滤改读 `preset.models`、`/status` 补 `providerLabelEn`）、`lib/client.js`（新增 `providerText()`；下拉/说明/统计页展示名按语言取；`isCustom` 改为读 `customizable`）、`test/providers.test.js`、`test/provider-json-catalog.test.js`（新增）、`test/client-i18n.test.js`、`test/client-ui.test.js`、`test/save-path.test.js`、`config.example.yml`、`README.md`、`README.zh.md`、`docs/lessons/model-field-required-by-provider.md`、`scripts/verify-wiring.mjs`、`scripts/verify-endpoint.mjs`、`DECISIONS.md`。
 ## DEC-075 新增「免费模型兜底」（backup model）：主模型 4xx/5xx 时自动改用免费模型（2026-11-24）
 
 **背景**：用户要求「当指定的 model 出现错误，不管是 429 insufficient balance 还是其他 4xx/5xx 时，如果本插件指定的免费模型可达，则本次调用自动使用免费模型。这个功能是可选项，默认关闭。当然这就要求本插件需要提前自动下载免费模型配置。」
@@ -845,7 +809,45 @@
 
 **改动文件**：`lib/backup-model.js`（新增）、`lib/index.js`（DEFAULTS/schema/白名单/校验/`#attempt` 抽取/兜底分支/冷却跳过主模型/`backupPlan`/`backupOverride`/`prefetchBackupConfig`/`statusPayload`/遥测与明细透传）、`lib/stats.js`、`lib/decision-store.js`、`lib/engine.js`、`lib/client.js`（配置页行、决策历史标记、provider 标签、英文词表）、`config.example.yml`、`README.md`、`README.zh.md`、`scripts/verify-wiring.mjs`、`test/backup-model.test.js`（新增）、`test/backup-model-route.test.js`（新增）、`test/client-ui.test.js`、`test/client-decisions-view.test.js`、`DECISIONS.md`。
 
+## DEC-074 内置 provider 抽象成 `lib/providers.json`（一个 provider 一个对象，`models` 数组即多个可用模型）（2026-11-24）
 
+**背景**：provider 的地址、端点风格、密钥字段名、默认模型原先写在 `lib/providers.js` 的 `PROVIDER_PRESETS` 字面量里，而「哪些字段要落进配置」又散在 `lib/index.js` 的 `DEFAULTS`、`Config` schema、保存白名单、`persistKeys` 槽位、`buildKeyStatus` 五处逐个列举。于是「加一家服务」等于改 8+ 处代码，漏一处就是静默失效（面板能填、保存时被丢掉；或字段名撞车导致切换 provider 互相覆盖）。用户要求：把内置 provider 抽象成 JSON，每个 provider 是数组里的一个对象，一家服务支持多个模型就写进对象里的数组，以后加自定义 provider 只改 JSON。
+
+**决定**：
+
+- **数据文件 `lib/providers.json`**：顶层数组，每个元素一个 provider，顺序即设置界面下拉顺序。字段：`id`（必填）/`label`、`labelEn`/`baseUrl`/`endpointStyle`/`apiKeyEnv`、`legacyApiKeyEnvs`/`keyField`、`modelField`、`keyEnvField`/`models`（该服务可用的模型，空数组 = 不限定）/`defaultModel`/`requiresModel`/`hint`、`hintEn`/`default`/`customizable`，以及只给老记录用的兼容标记（`legacyBaseUrlField`、`legacyKeyField`、`legacyKeyEnvOverride`、`legacyKeyEnvField`、`legacyModelDefault`、`typedModelsOnly`）。
+- **数据层单独一个文件 `lib/provider-presets.js`**（零依赖，只读同目录 JSON 一次）：`parseProviderPresets()` 把数组归一成运行时清单，`PROVIDER_LIST` 是加载即用的结果。`providers.js` 只保留「请求怎么构造、端点怎么拼」，并把 `ENDPOINT_STYLES` / `parseProviderPresets` 原样再导出，对外 API 不变。
+- **只有 `id` 必填，其余可推导**：`keyField`/`modelField`/`keyEnvField` 缺省按 id 推导（`my-gateway` → `myGatewayApiKey` / `myGatewayModel` / `myGatewayApiKeyEnv`），`apiKeyEnv` 缺省为 `MY_GATEWAY_API_KEY`，`label`/`labelEn` 缺省为 id，`defaultModel` 缺省取 `models[0]`，`endpointStyle` 缺省 `auto`。所以新增一家服务的最小写法是三行：`{ "id", "baseUrl", "models" }`。
+- **坏数据在加载时抛错**：重复 id、两个 provider 共用同一个配置字段、id 不合 `[a-z0-9-]`、空数组、`default: true` 多于一条，一律直接抛。写坏的 JSON 会让插件起不来——这比「切过去没地址 / 没 key」的静默失效好。
+- **代码里不再按 id 特判**：`if (id === "custom")` 改为预设的 `customizable` 标记；历史字段兼容改为数据里的 `legacyBaseUrlField` / `legacyKeyField` / `legacyKeyEnvOverride`；`typedModelsOnly`、`legacyModelDefault` 同理。`DEFAULT_PROVIDER` 取 `"default": true` 的那一条。
+- **`lib/index.js` 的字段清单改为从数据推导**：`DEFAULTS`、`Config` schema、保存白名单、`persistKeys` 槽位、`rawModels`、`buildKeyStatus` 全部由 `PROVIDER_PRESETS` 生成，新增 provider 三格自动出现。
+- **`models` 成为 canonical 字段**，`knownModels` 保留为同一份数据的兼容别名（外部脚本/旧测试在用）。
+- **英文文案也走数据**：`providerCatalog()` 一直下发 `labelEn`/`hintEn`，客户端新增 `providerText()` 按语言取；`/status` 补 `providerLabelEn`。于是新增 provider 只写 JSON 的中英两栏，不必再到 `lib/client.js` 的 `EN_LABELS` 里补两行——那份镜像表已经漂移过一次（perplexity / openrouter 的 hint 从没登记）。
+
+**为什么**：
+
+- **为什么是 JSON 而不是 YAML**：YAML 需要新依赖（本插件目标之一是零运行时依赖），而 `JSON.parse` 是内置的；且 JSON 不允许注释、不允许隐式类型，正好避免「`true` 是字符串还是布尔」这类在自研 YAML 子集里踩过的坑。
+- **为什么用 `readFileSync` 而不是 `require("./providers.json")`**：`require` 的 JSON 缓存会让「同进程里改数据再断言」永远读到旧值，测试无法覆盖解析与校验；ESM 的 JSON 导入语法（`assert` / `with`）在 Node 20.3 与 22 之间不兼容，与 `engines.node: >=20.3.0` 冲突。`readFileSync` 在模块加载时只跑一次，不在请求路径上。
+- **为什么校验放数据层而不是 `resolveProvider`**：数据错误是**启动期**问题，应当在加载时就炸；`resolveProvider` 在每次决策的热路径上，那里抛错会把一次「配置坏了」放大成每步都失败，而守卫是 fail-open 的，结果仍是静默。
+- **为什么拆出 `provider-presets.js`**：`providers.js` 在改动前已 1038 行，超过「单文件 500 行」的预算；再往里塞 190 行归一与校验只会更难定位。按职责拆（数据 vs 线协议）后 `providers.js` 875 行、数据层 186 行，且数据层可脱离线协议单独测。
+- **为什么保留 `knownModels` 别名**：`scripts/`、`bench/` 与既有测试按这个名字读；同时保留 `models` 与 `knownModels` 两个名字是唯一的重复，注释里写清「同一份数据」，不引入第二个真相源。
+
+**被否决的方案**：
+
+- **把 `default: true` 也留给代码（硬编码默认 provider）**：否决。这样「换默认 provider」仍要改代码，与「只改 JSON」的承诺不一致；且新增 `default` 标记后测试可以断言「恰好一条」。
+- **允许 `label`/`hint` 缺省为空串，让界面回落到 id**：否决。缺省文案会让下拉出现空白项，用户以为是加载失败；统一回落到 id 至少可读。
+- **两个字段名撞车时只警告不抛错**：否决。撞车的后果是「切到 A 再切回 B，B 的值被 A 覆盖」——最典型也最难自查的一类静默失效，必须在加载时就拒绝。
+- **支持用户自己的 `providers.json` 覆盖（`~/.dsh/plugins/<dir>/providers.json` 合并内置）**：本次不做。用户当前要的是「改内置数据」，而运行时合并要定义「覆盖 / 追加 / 删除」三种语义与冲突优先级，还会让「你的配置为什么和文档不符」变成常态。`custom` provider 已经覆盖了「接任意服务」的场景；真要多家自定义，值得单独设计一次。
+- **把 provider 定义挪进 `config.yml`**：否决。`config.yml` 是**用户**配置（会被面板读改写），provider 定义是**插件**数据（随包发布、随版本更新）；混在一起会让升级覆盖用户改动，或让用户改动被升级冲掉。
+
+**验证**：
+
+- `test/provider-json-catalog.test.js`（新增 3 项）：**复制一份 `lib/` 到临时目录**，往副本的 `providers.json` 里追加一个 `my-gateway`（一家服务三个模型），再真的加载副本的 `lib/index.js`，断言 ① `Config` 能解析 `myGatewayModel` / `myGatewayApiKey` / `myGatewayApiKeyEnv`；② `resolveProvider` 拼出地址 `/systemone`、留空时回落 `m-large`（JSON 里填的显式值），`apiKeyEnv` 推导为 `MY_GATEWAY_API_KEY`；③ `providerCatalog` 的 label/labelEn/models/字段名/requiresModel 全部正确；④ 默认 provider 不受追加影响。另两项分别验证「改 `default` 标记就换默认 provider」与「重复 id 让加载失败并说明原因」。
+- `test/providers.test.js`（新增 5 项）：JSON 与运行时清单同源、`models` ↔ `knownModels` 同源、`default`/`customizable` 各恰好一条、`parseProviderPresets` 的最小条目推导出全部字段、坏数据（重复 id / 字段撞车 / 非法 id / 空数组）抛错。既有 59 项全部保持绿色（行为逐字不变）。
+- `test/client-i18n.test.js`（新增 1 项）：只存在于 catalog 里的 `acme`（中文 label + `labelEn`，`EN_LABELS` 里没有登记），英文界面显示 `Acme Gateway` 与 `A self-hosted gateway`，且不出现中文 label/hint。
+- `node --test test/`：**800 项 / 800 通过 / 0 失败**（改前 792 项全绿；本次新增 8 项）。`node scripts/verify-wiring.mjs`：全部接线检查通过。
+
+**改动文件**：`lib/providers.json`（新增，143 行）、`lib/provider-presets.js`（新增，186 行）、`lib/providers.js`（预设字面量删除、`customizable`/`legacy*`/`typedModelsOnly` 改为读数据、`providerCatalog` 下发 `models`）、`lib/index.js`（`DEFAULTS`、`Config` schema、保存白名单、`persistKeys`、`rawModels`、模型清单过滤改读 `preset.models`、`/status` 补 `providerLabelEn`）、`lib/client.js`（新增 `providerText()`；下拉/说明/统计页展示名按语言取；`isCustom` 改为读 `customizable`）、`test/providers.test.js`、`test/provider-json-catalog.test.js`（新增）、`test/client-i18n.test.js`、`test/client-ui.test.js`、`test/save-path.test.js`、`config.example.yml`、`README.md`、`README.zh.md`、`docs/lessons/model-field-required-by-provider.md`、`scripts/verify-wiring.mjs`、`scripts/verify-endpoint.mjs`、`DECISIONS.md`。
 
 ## DEC-073 免费模型配置下发地址改为 cdn.zuos.us 静态文件（2026-11-24）
 
@@ -866,7 +868,6 @@
 **为什么**：改动范围严格限制在用户点名的那个 tab label；页面的表头、空态文案、配置项说明里的「决策历史」是同一个功能的不同语境叫法，不在本次请求范围内，避免连带修改十几处文案与对应测试。
 
 **验证**：TDD 红→绿——先把 `test/client-decisions-view.test.js` 的标签断言从 `决策历史` 改成 `决策`，并新增英文界面断言 `Decision`，两者先失败（实际分别为 `决策历史` / `Decisions`），改完后通过。`node --test test/` 共 792 项全绿（原 791 项 + 新增 1 项）；`node scripts/verify-wiring.mjs` 全部通过。
-
 
 ## DEC-071 新增「书生·端砚」预设 + custom 模型框可手填（2026-11-24）
 
@@ -1178,7 +1179,6 @@ model / 推理强度**（`resolveChildAgentOptions` → `parentAgentOptionsForDe
 存在」与「子代理的任务已经可见」发生在**两个不同的时刻**，而改模型只在前一个
 时刻有效。任何想「按任务内容给子代理选模型」的实现，都必须自己把这两半接
 起来——并且要用会话里持久化的 label 配对，因为并发创建不保证顺序。
-
 
 ## DEC-060 冷启动尾延迟：预算抬到 20s、只对超时/网络错误重试一次、冷却改半开（2026-11-13）
 
@@ -1526,8 +1526,6 @@ React 在渲染期抛异常就会**卸载整棵组件树**——所以用户看�
 参数叫 `extra`，名字中性而实际是样式对象——这种命名本身就是坑。以后这类辅助函数
 的参数名要写清类型（`styleExtra`），或者干脆只接受一个 options 对象。
 
-
-
 ## DEC-055 图表改用 microcharts 的交互入口（/interactive），并接入 hover 读数（2026-11-10）
 
 **背景**：用户指出一件事——「这些图表都不能交互，但是 microcharts 是允许交互的，
@@ -1592,8 +1590,6 @@ React 在渲染期抛异常就会**卸载整棵组件树**——所以用户看�
   **6 次**，最后一次回报 `{index:5, value:7}`，与最后一个数据点一致；截图可见
   十字线、高亮端点与读数气泡（「12」）以及图下方的「13时 → 12」。
 - 全套 666 项通过，`verify-wiring` 通过。
-
-
 
 ## DEC-054 圆环图例可点击隐藏；横向对比改为自绘排序条（2026-11-10）
 

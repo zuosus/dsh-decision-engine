@@ -142,6 +142,50 @@ test("deriveCustomProviderId：custom 空着就用它，否则递增到空位", 
   assert.equal(deriveCustomProviderId(["custom-2"]), "custom");
 });
 
+// -------------------------------------------------------- 名称必须可分辨
+
+test("label 缺省时回落 id：两条都没填名字也彼此不同", () => {
+  // 这是「多个 custom 分不清」的根因：若缺省文案是同一个常量（如「自定义」），
+  // 三条并排就是三个一模一样的按钮，用户无法判断点的是哪一条。
+  // id 天然唯一，回落它才让每条都可指认。
+  const { list } = parseCustomProviders([
+    { id: "custom", baseUrl: "https://a.dev/v1" },
+    { id: "custom-2", baseUrl: "https://b.dev/v1" },
+    { id: "custom-3", baseUrl: "https://c.dev/v1" },
+  ]);
+  assert.deepEqual(list.map((item) => item.label), ["custom", "custom-2", "custom-3"]);
+  assert.equal(new Set(list.map((item) => item.label)).size, 3, "缺省名称必须两两不同");
+});
+
+test("显式 label 原样保留（缺省回落不得覆盖用户填的名字）", () => {
+  const { list } = parseCustomProviders([
+    { id: "custom", label: "公司网关", baseUrl: "https://a.dev/v1" },
+    { id: "custom-2", baseUrl: "https://b.dev/v1" },
+  ]);
+  assert.equal(list[0].label, "公司网关");
+  assert.equal(list[1].label, "custom-2", "没填名字的那条回落自己的 id");
+});
+
+test("名称重复时给可展示的提示，但不判非法", () => {
+  // 名称是**给人看**的，不是键：两条叫同一个名字仍然能工作（服务端靠 id 区分），
+  // 所以这里只提醒，不拒绝。拒绝会让「我先都叫自定义、之后再改」变成做不到。
+  const parsed = parseCustomProviders([
+    { id: "custom", label: "自建", baseUrl: "https://a.dev/v1" },
+    { id: "custom-2", label: "自建", baseUrl: "https://b.dev/v1" },
+  ]);
+  assert.equal(parsed.list.every((item) => item.valid), true, "重名不该判成非法");
+  assert.equal(parsed.labelWarnings.length, 1, "重名要给一条提示");
+  assert.ok(parsed.labelWarnings[0].includes("自建"), `提示里应点出是哪个名字：${parsed.labelWarnings[0]}`);
+});
+
+test("labelWarnings 在不重名时为空", () => {
+  const parsed = parseCustomProviders([
+    { id: "custom", label: "自建", baseUrl: "https://a.dev/v1" },
+    { id: "custom-2", label: "中转", baseUrl: "https://b.dev/v1" },
+  ]);
+  assert.deepEqual(parsed.labelWarnings, []);
+});
+
 // ------------------------------------------------------------ 老配置迁移
 
 test("老的单槽 custom 迁移成列表第一条，行为不变", () => {
