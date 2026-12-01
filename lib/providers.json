@@ -221,25 +221,5 @@
     ],
     "hint": "OpenAI Decisions API（POST /v1/decisions，模型 gpt-6-luna）的官方 REST 端点，使用 Bearer 鉴权",
     "hintEn": "OpenAI Decisions API REST endpoint (POST /v1/decisions, model gpt-6-luna) with Bearer authentication"
-  },
-  {
-    "id": "tokenhub",
-    "label": "TokenHub",
-    "labelEn": "TokenHub",
-    "baseUrl": "https://us-api.tokenhub.com/v1",
-    "endpointStyle": "systemone",
-    "apiKeyEnv": "TOKENHUB_API_KEY",
-    "legacyApiKeyEnvs": [],
-    "keyField": "tokenhubApiKey",
-    "requiresModel": true,
-    "defaultModel": "jev-latest",
-    "modelField": "tokenhubModel",
-    "keyEnvField": "tokenhubApiKeyEnv",
-    "models": [
-      "jev-latest",
-      "jev-1-13"
-    ],
-    "hint": "TokenHub（tokenhub.com，TypeSafe）的 System One 决策端点（/v1/systemone，模型 jev-latest）。注意：腾讯云 TokenHub 没有决策端点，两者同名但不是同一个产品",
-    "hintEn": "TokenHub (tokenhub.com, TypeSafe) System One decision endpoint (/v1/systemone, model jev-latest). Note: Tencent Cloud TokenHub has no decision endpoint — same name, different product"
   }
 ]
