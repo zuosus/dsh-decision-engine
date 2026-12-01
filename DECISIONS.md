@@ -1,6 +1,20 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-111 「删掉最后一条自定义 provider」必须清老单槽字段，否则按钮复活（2026-12-01）
+
+**背景**：用户反馈 DEC-108 修完后「不行，删不掉」。查用户机器上的 `config.yml`：`customProviders` 里有一条 `custom`，老单槽字段 `customBaseUrl` 也在——删除后按钮仍在。
+
+**根因**：DEC-108 只修了 `DELETE /config/key` 这一条路径（把自定义 id 从 400 分支里救出来、删条目时清老字段）。但界面上「删除该 provider」（`deleteCustomEntry`）走的是 **`PUT /config`**：整份列表提交 `customProviders: []`。PUT 的归一逻辑把 `[]` 正常落盘了，却没碰 `customBaseUrl`；`customProviderList()` 在列表为空时回落到 `legacyCustomEntry()`，老地址还在 → `custom` 被重新合成出来。DEC-108 的服务端修复根本没走到。
+
+**决定**：在 PUT 的 `customProviders` 归一之后，若**写出的列表为空**，就把老单槽字段（`customBaseUrl` / `customEndpointStyle` / `customHeaders` / `customApiKeyEnv` / `customModel` / `customApiKey`）一并置空。字段行保留成空行，不破坏用户注释。列表非空时一概不动老字段——老用户升级后的兼容语义原样保留。
+
+**为什么**：与 DEC-108 DELETE 分支同一条理由——要让「用户主动删空」与「从没配过」可区分，最省状态的方式就是把老地址清掉，而不是再加一个「已迁移」标记。两处入口（PUT 整份提交、DELETE 单条删除）都要做这件事，DEC-108 只覆盖了后者。
+
+**红→绿**：`test/custom-providers-route.test.js` 新增 1 条（用户机器上的字段形态：`customProviders` 与 `customBaseUrl` 并存 → PUT `[]` 后老字段清空、明文 key 消失、`status.customProviders` 为空、catalog 里不再有自定义按钮），实现前红（按钮仍为 `["custom"]`），实现后绿。全套 **1171/1171** 绿。另用用户真实配置跑端到端 PUT 对比：修复前按钮 `["custom"]` 仍在、`customBaseUrl` 还带地址；修复后按钮为空、`customProviders: []`、`customBaseUrl:` 为空。
+
+**改动文件**：`lib/index.js`（PUT 路由的 customProviders 归一后清空老字段）、`test/custom-providers-route.test.js`。
+
 ## DEC-110 人工审核比例改用与密钥保存位置相同的分段控件（2026-12-01）
 
 **背景**：用户原话——「Review tolerance 的选择控件目前并不是 segmented control，而是 buttons 挨到一起。请修改为 API key storage 里的那种 segmented control」。DEC-095 给 tolerance 做的是「共一条外框 + 段间分隔线」的 iOS 式外形；DEC-107 给 API key storage 做的是「2px 内衬 + 缝隙 + 选中色块」的分段控件。同一页两种分段外形并存，用户点名要后者。

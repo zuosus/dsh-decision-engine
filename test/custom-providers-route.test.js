@@ -305,3 +305,56 @@ test("老的单槽 custom 配置升级后仍可用，且沿用历史变量名", 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+/* ============================================================
+ * 删掉最后一条自定义 provider 后它不能复活（DEC-111）
+ *
+ * 用户机器上的形态：`customProviders` 与老单槽字段 `customBaseUrl` 并存。
+ * 界面「删除该 provider」走的是 PUT /config 提交 `customProviders: []`——
+ * 不是 DELETE /config/key（那条路由 DEC-108 已经修过了）。PUT 落盘 `[]` 后，
+ * `customProviderList()` 在列表为空时回落到 `legacyCustomEntry()`，只要老字段
+ * 还带着地址，`custom` 就被重新合成出来：按钮重现，配置看起来「都在」。
+ * ============================================================ */
+
+test("PUT 提交空列表后，老单槽字段被清空，custom 不再复活（DEC-111）", async () => {
+  const { home, routes, configPath } = setup({
+    seedConfig: [
+      "provider: custom",
+      "customBaseUrl: https://legacy.example.com/v1",
+      "customEndpointStyle: systemone",
+      "customModel: m-legacy",
+      "customApiKey: imp-rt-LEGACYKEY123456",
+      "customProviders: '[{\"id\":\"custom\",\"label\":\"custom\",\"baseUrl\":\"https://legacy.example.com/v1\",\"endpointStyle\":\"systemone\",\"apiKeyEnv\":\"DECISION_ENGINE_CUSTOM_KEY\",\"model\":\"\"}]'",
+      "keyStorage: config",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const before = await getStatus(routes);
+    assert.deepEqual(before.providerCatalog.filter((item) => item.userDefined).map((item) => item.id), ["custom"], "前置：应有 custom 按钮");
+
+    // 模拟界面「删除该 provider」：整份列表提交成 []，并切回内置预设。
+    const saved = await putConfig(routes, { customProviders: "[]", provider: "systemone" });
+    assert.equal(saved.status, 200, `保存失败：${JSON.stringify(saved.data)}`);
+
+    const yml = readFileSync(configPath, "utf8");
+    const urlLine = yml.split("\n").find((line) => line.startsWith("customBaseUrl:"));
+    assert.ok(urlLine !== undefined, "字段本身保留以不破坏注释");
+    assert.equal(
+      urlLine.replace("customBaseUrl:", "").trim().replace(/^['"]|['"]$/g, ""),
+      "",
+      `customBaseUrl 必须清空，实际：${urlLine}`,
+    );
+    assert.equal(yml.includes("imp-rt-LEGACYKEY123456"), false, "老字段里的明文 key 要清掉");
+
+    const after = await getStatus(routes);
+    assert.deepEqual(after.customProviders, [], "列表里不能再有条目");
+    assert.deepEqual(
+      after.providerCatalog.filter((item) => item.userDefined).map((item) => item.id),
+      [],
+      "catalog 里不应再有 custom 按钮——这正是用户要的「删掉这个 custom button」",
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
