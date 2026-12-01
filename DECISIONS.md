@@ -1,6 +1,30 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-112 端点风格字段必须有合法值：空串会让**所有保存**静默失败（2026-12-01）
+
+**背景**：用户连报三个现象——① 一打开设置总是选中 `Impossibl`，模型列表里是 `convaiinnovations/*`；② 切到别的 provider，那两个模型也不消失；③ 即便选了别的 provider，实际请求用的还是 Impossibl 的模型。三条看起来像「模型列表串台」，实际是**同一个根因**。
+
+**根因**：DEC-108/111 修「删除自定义 provider」时，把老的单槽字段一并清空，其中 `customEndpointStyle` 被写成了**空串**。但这个字段是**有枚举约束**的（只认 `auto` / `decisions` / `systemone`），于是形成一条闭环：
+
+1. `config.yml` 里 `customEndpointStyle:` 为空；
+2. `/status` 用 `cfg.customEndpointStyle ?? "auto"` 回显——`??` 只兜 null/undefined，**空串照样透传**，界面拿到 `""`；
+3. 界面每次保存都把 `""` 原样提交（`configPatchOf` 总是提交这一项）；
+4. `validateProviderPatch` 回 400「未知端点风格」——**每一次保存都失败**；
+5. 失败是静默的（只写状态行），于是 provider 从未真正切换：`/status` 仍报旧 provider，`/models` 一直解析旧 provider，模型列表自然一直是 `convaiinnovations/*`，实际请求也一直打 Impossibl。
+
+**决定**：
+
+1. **写侧不再产生非法值**：两处清空老字段（DELETE 单条 / PUT 整份提交）都把 `customEndpointStyle` 回落成 `DEFAULTS.customEndpointStyle`（`auto`），而不是空串。`auto` 对任何配置都是安全行为（先试 `/decisions`，404 再换 `/systemone`）。
+2. **读侧兜住历史坏数据**：新增 `normalizeEndpointStyle()`，在 `/status` 的两处回显（`customEndpointStyle` 与 `legacyCustom.endpointStyle`）统一归一——空串 / 缺字段 / 大小写不一致 / 历史坏值一律给 `auto`。已落盘的坏配置因此**自动恢复**，不必等用户手改文件或重置。
+3. **不做「拒绝写空串」式的静默修正**：那会让保存继续 400，只是错误信息更清楚；用户要的是能存下去。
+
+**为什么**：`??` 与「空串即缺省」这两个假设在**有枚举约束**的字段上不成立。这条 bug 之所以难查，是因为它把「一个字段存了非法值」放大成「所有保存都失败」，而失败又被静默处理——症状完全指向别处（模型列表、provider 选择）。**凡是枚举字段，读边界就必须归一，写边界就不能产生空串**。
+
+**红→绿**：`test/custom-providers-route.test.js` 新增 4 条——DELETE 删空后 `customEndpointStyle` 为 `auto` 且随后切 provider 成功 / PUT 提交空列表后回显为 `auto` 且随后切换成功 / **历史坏数据（空串）读取时自动归一、保存不再 400** / **切换 provider 后 `/models` 跟着换、不再出现 `convaiinnovations/*`**。前两条实现前红（实际是空串），后两条实现前红（保存 400、`/models` 停在旧 provider）。实现后全绿，全套 **1175/1175**。另用用户真实配置端到端复跑：打开时 `customEndpointStyle = "auto"`；切到 `duanyan` 返回 200、`config.yml` 落盘 `provider: duanyan`、`/models` 返回 `["intern-decision-4b"]` 且不含 `convaiinnovations`。
+
+**改动文件**：`lib/index.js`（`normalizeEndpointStyle()`、`/status` 两处归一、DELETE 与 PUT 两处清空改为回落 `auto`）、`test/custom-providers-route.test.js`。
+
 ## DEC-111 「删掉最后一条自定义 provider」必须清老单槽字段，否则按钮复活（2026-12-01）
 
 **背景**：用户反馈 DEC-108 修完后「不行，删不掉」。查用户机器上的 `config.yml`：`customProviders` 里有一条 `custom`，老单槽字段 `customBaseUrl` 也在——删除后按钮仍在。

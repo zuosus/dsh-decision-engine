@@ -358,3 +358,172 @@ test("PUT 提交空列表后，老单槽字段被清空，custom 不再复活（
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+/* ============================================================
+ * 删空列表后老字段不能留下「非法值」（DEC-112）
+ *
+ * DEC-108/111 清老字段时把 `customEndpointStyle` 写成空串。服务端只接受
+ * `auto / decisions / systemone`，于是：
+ *   - /status 回显 `customEndpointStyle: ""`；
+ *   - 界面每次保存都把这个空串原样提交；
+ *   - validateProviderPatch 一律回 400「未知端点风格」；
+ *   - 后果：**所有保存都失败**——切 provider 回退到默认、模型列表停在
+ *     最初选中的那家（convaiinnovations 的模型串到别的 preset）。
+ * ============================================================ */
+
+test("删空列表后 customEndpointStyle 回落成 auto，而不是留下空串（DEC-112）", async () => {
+  const { home, routes, configPath } = setup({
+    seedConfig: [
+      "provider: custom",
+      "customBaseUrl: https://legacy.example.com/v1",
+      "customEndpointStyle: systemone",
+      "customProviders: '[{\"id\":\"custom\",\"label\":\"custom\",\"baseUrl\":\"https://legacy.example.com/v1\",\"endpointStyle\":\"systemone\",\"apiKeyEnv\":\"CUSTOM_API_KEY\",\"model\":\"\"}]'",
+      "keyStorage: config",
+      "",
+    ].join("\n"),
+  });
+  try {
+    // 走 DELETE 单条删除路径（DEC-108 加的）。
+    const del = await routes["/api/decision-engine/config/key"].fetch({
+      method: "DELETE",
+      url: "http://localhost/api/decision-engine/config/key",
+      text: async () => JSON.stringify({ provider: "custom" }),
+    });
+    assert.equal(del.status, 200);
+
+    const yml = readFileSync(configPath, "utf8");
+    const styleLine = yml.split("\n").find((line) => line.startsWith("customEndpointStyle:"));
+    const styleValue = styleLine.replace("customEndpointStyle:", "").trim();
+    assert.equal(
+      styleValue,
+      "auto",
+      `customEndpointStyle 必须是合法值 auto，实际：${JSON.stringify(styleValue)}`,
+    );
+
+    const status = await getStatus(routes);
+    assert.equal(status.customEndpointStyle, "auto", "/status 回显也必须是合法值");
+
+    // 关键回归：随后切换 provider 的保存不能被空串卡住。
+    const saved = await putConfig(routes, {
+      provider: "systemone",
+      customEndpointStyle: status.customEndpointStyle,
+    });
+    assert.equal(saved.status, 200, `切换 provider 应成功，实际：${JSON.stringify(saved.data)}`);
+    assert.equal((await getStatus(routes)).provider, "systemone");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("PUT 提交空列表后 customEndpointStyle 回落成 auto（DEC-112）", async () => {
+  const { home, routes, configPath } = setup({
+    seedConfig: [
+      "provider: custom",
+      "customBaseUrl: https://legacy.example.com/v1",
+      "customEndpointStyle: systemone",
+      "customProviders: '[{\"id\":\"custom\",\"label\":\"custom\",\"baseUrl\":\"https://legacy.example.com/v1\",\"endpointStyle\":\"systemone\",\"apiKeyEnv\":\"CUSTOM_API_KEY\",\"model\":\"\"}]'",
+      "keyStorage: config",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const saved = await putConfig(routes, { customProviders: "[]", provider: "systemone" });
+    assert.equal(saved.status, 200, `保存失败：${JSON.stringify(saved.data)}`);
+    // 归一提交：界面接下来会把 /status 的 customEndpointStyle 原样提交。
+    const style = saved.data.customEndpointStyle;
+    assert.equal(style, "auto", `/status 回显的端点风格必须是合法值，实际：${JSON.stringify(style)}`);
+    assert.notEqual(style, "", "空串会让下一次保存 400");
+
+    const next = await putConfig(routes, { provider: "siliconflow", customEndpointStyle: style });
+    assert.equal(next.status, 200, `切换 provider 应成功，实际：${JSON.stringify(next.data)}`);
+    assert.equal((await getStatus(routes)).provider, "siliconflow");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("历史坏数据（customEndpointStyle 空串）在读取时自动归一，保存不再 400（DEC-112）", async () => {
+  // 这正是用户机器上的状态：DEC-108/111 把老字段清成了空串。
+  const { home, routes } = setup({
+    seedConfig: [
+      "provider: impossibl",
+      "customBaseUrl:",
+      "customEndpointStyle:",
+      "customHeaders:",
+      "customApiKeyEnv:",
+      "customModel:",
+      "customApiKey:",
+      "customProviders: '[]'",
+      "impossiblApiKey: imp-rt-KEY1234567890",
+      "keyStorage: config",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const status = await getStatus(routes);
+    assert.equal(
+      status.customEndpointStyle,
+      "auto",
+      `空串必须归一成 auto，实际：${JSON.stringify(status.customEndpointStyle)}`,
+    );
+    assert.equal(status.legacyCustom.endpointStyle, "auto", "legacyCustom 回显也要归一");
+
+    // 界面把回显值原样提交：这一次必须成功（修复前一律 400）。
+    const saved = await putConfig(routes, {
+      provider: "siliconflow",
+      customEndpointStyle: status.customEndpointStyle,
+    });
+    assert.equal(saved.status, 200, `切 provider 应成功，实际：${JSON.stringify(saved.data)}`);
+    assert.equal((await getStatus(routes)).provider, "siliconflow", "选中的 provider 必须真的落盘");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("切换 provider 后 /models 跟着换（不再停在最初那家）", async () => {
+  // 用户原话：「即便我选择了其他 provider，实际使用的还是 Impossibl 的模型」。
+  // 根因是保存 400 导致 provider 从未真正切换，/models 一直在解析旧 provider。
+  const { home, routes } = setup({
+    seedConfig: [
+      "provider: impossibl",
+      "customEndpointStyle:",
+      "customProviders: '[]'",
+      "impossiblApiKey: imp-rt-KEY1234567890",
+      "siliconflowApiKey: sk-KEY1234567890",
+      "keyStorage: config",
+      "",
+    ].join("\n"),
+  });
+  const originalFetch = globalThis.fetch;
+  const seenHosts = [];
+  // 每个 host 只回它自己的模型，用来断言 /models 打的是**新** provider。
+  globalThis.fetch = async (url) => {
+    const host = String(url).replace(/^https?:\/\//, "").split("/")[0];
+    seenHosts.push(host);
+    const byHost = {
+      "api.impossibl.com": ["convaiinnovations/laya-multilingual", "convaiinnovations/laya"],
+      "api.siliconflow.cn": ["Kev-4B", "SemIf"],
+    };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ data: (byHost[host] ?? []).map((id) => ({ id, supported_endpoint_types: [] })) }),
+    };
+  };
+  try {
+    const saved = await putConfig(routes, { provider: "siliconflow", customEndpointStyle: "auto" });
+    assert.equal(saved.status, 200, `切 provider 应成功，实际：${JSON.stringify(saved.data)}`);
+
+    const models = await (await routes["/api/decision-engine/models"].fetch({ method: "GET" })).json();
+    assert.equal(models.provider, "siliconflow", `/models 应解析到新 provider，实际 ${models.provider}`);
+    assert.deepEqual(models.models.map((m) => m.id), ["Kev-4B", "SemIf"], "模型清单应来自新 provider");
+    assert.equal(
+      models.models.some((m) => m.id.startsWith("convaiinnovations/")),
+      false,
+      "不应再出现 Impossibl 的模型",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
