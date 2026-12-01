@@ -49,7 +49,7 @@ The free model above is normally either your primary decision model or unused. T
 
 The free config used to be a single object. It can now carry a `candidates` array, so the authorization service hands out several channels at once — different regions, different keys, or different services. The old single-object shape keeps working verbatim: the top-level fields stay authoritative and are treated as the first channel, so nothing about an older payload changes.
 
-On startup and whenever you open the config page, the plugin measures every channel in three steps, stopping at the first that succeeds:
+Whenever you open the config page (and when you press "Refetch"), the plugin measures every channel in three steps, stopping at the first that succeeds:
 
 | Step | Request | What it proves |
 |---|---|---|
