@@ -29,6 +29,42 @@
 
 **改动文件**：`lib/index.js`（`deleteCustomProviderEntry()` + DELETE 路由分派）、`lib/client-src/33-config-page-actions.js`（`deleteCustomEntry` 加确认/回落/清 key 草稿）、`lib/client-src/35-config-page-connection-items.js`（删除配置行按 `isCustom` 分派）、`lib/client-src/16-config-patch-and-format.js`（空列表提交判据）、`lib/client-src/32-config-page-save.js`（`customDraftTouched`）、`lib/client-src/05-i18n-label-dictionary.js`（三条英文文案）、`lib/client.js`（构建产物）、`test/delete-key-route.test.js`、`test/client-ui.test.js`。
 
+## DEC-109 匿名统计里自定义 provider 记 baseUrl 主机名，不再记字面量 `custom`（2026-12-01）
+
+**背景**：用户要求「统计 provider × model 的功能中，custom provider 应该记录 baseurl 而不是 `custom` literally」。DEC-096 的 `pm` 字段里，provider 一列直接取 `aggregate().rows` 的 provider，而自定义 provider 的 provider 值就是条目 id——首条永远是 `custom`。于是服务端的模型排行里，所有自建网关都挤在同一个 `custom` 下：它只说明「用户自己加的」，说明不了实际跑在哪台服务上，换台机器就是另一家服务，报上去等于报了个占位符。
+
+**决定**：
+
+1. **自定义 provider 的 provider 一列改记它 `baseUrl` 的主机名**（`gw.example.com`）。内置预设不变，仍记稳定 id（`systemone` / `siliconflow`…）。判定依据是「这个 id 在不在当前配置的自定义条目列表里」，由 `lib/index.js` 现算一张 `id → baseUrl` 的映射传进 `buildModelUsagePayload`；`model-usage.js` 保持纯函数。
+2. **只取主机名**：不带协议、端口、路径、查询串。`http`/`https` 之外的一律不发，`new URL` 解析失败也退回 id——**绝不猜一个主机名**。
+3. **主机名撞上保留 id（`server` / `unknown`）时退回 id**：`http://server/v1` 是合法地址，但主机名恰好等于免费模型的保留 id；原样采用会让这一行被排除规则整条丢掉，数据凭空消失。退回 id 至多不精确，不会丢数据。
+4. **同一 (provider, model) 合并次数，而不是发两条**；**合并键与发出的值都按站点口径截到 32 字符**（`MAX_FIELD`，与 dsh-site 的 `make-bundle.mjs` 同口径）。
+5. **改掉 DEC-096 里那句已经为假的承诺**：`lib/telemetry.js` 顶部原写「不发送 … provider 网址」，`config.example.yml` 原写「绝不上报 … provider 地址」。现在确实会发一个主机名，因此两处改写成一条更窄、可核对的承诺（只发主机名，不带协议/端口/路径/查询串），并说明这是本次唯一的地址类字段。
+
+**为什么**：
+
+- **为什么是主机名而不是完整 baseUrl**（用户明确选了「只记主机名」）：完整地址会把内网域名、端口、路径一并送出，而「谁在答」只需要主机名就答得出来。代价是同一主机下的两条网关（`/v1` 与 `/v2`）会并成一行——这个代价被接受，因为它换来的是更小的泄露面；而**并成一行**必须在客户端算好次数，见下一条。
+- **为什么必须合并次数**：站点侧 `model_usage_daily` 的主键是 `(plugin, day, install_id, provider, model)`，写入用 `decisions = MAX(...)`。两条同键记录不会相加，而是被压成较大的那一个——4 次决策就这么没了，日报上完全看不出来。主机名口径天然会产生同键行（同一主机的两条网关、或两条条目指向同一地址），所以合并是这条口径的**必要配套**，不是可选优化。
+- **为什么合并键也要截断**：这条是实测发现的第二个丢数口子。站点会把 provider 清洗后截到 32 字符再落库；若客户端按**未截断**的主机名算合并键，`aaaa…(32).one.com` 与 `aaaa…(32).two.com` 在客户端是两行、到服务端撞成同一个键，较小的计数同样被 `MAX` 吃掉。已用单测钉住（先红后绿）。
+- **为什么退回 id 而不是干脆不发这一行**：少一行是「用户看不到自己的用量」，报一个占位符是「数据没意义」——两者都比如实报一个不精确的 id 更差。id 至少能在本机配置里对上是谁。
+
+**被否决的方案**：
+
+- **记完整 baseUrl**：否决，泄露面最大（内网域名 + 端口 + 路径），而区分能力只多出「同一主机的不同路径」这一种情况。
+- **记 `host + path`**：否决，与「只记主机名」相比多送一段路径，换来的区分能力仍然有限；用户选的是主机名。
+- **在 `stats.js` 的 `aggregate()` 里就换掉 provider**：否决。那会让本机统计页的 provider 列也变成主机名，而那一页的 `providerLabels` 是按 catalog id 建映射的，换了之后标签全对不上——本次只改上报字段，本机统计页维持 id 口径（用户也确认只改上报这一处）。
+- **保留「不发送 provider 网址」的承诺、靠文档解释**：否决。代码里躺着一句已经为假的话，下一个人会照着它做判断。
+
+**红→绿**：
+
+- `test/model-usage.test.js` 新增 9 条（先红后绿；该文件由 4 条增至 13 条）：主机名替换字面量 id、无映射时逐字不变、同主机合并次数、非法/非 http(s) 地址退回 id、主机名撞保留 id 退回 id、大小写与端口/路径清洗、超 32 字符按站点口径截断后合并且不撞键、短主机名不受影响。
+- `test/model-usage-route.test.js`（新增 4 条，端到端走真实 `apply()` + 真实 `startTelemetry`，`globalThis.fetch` 打桩只记录上报体）：自定义条目记主机名、老的单槽 `customBaseUrl` 配置同样记主机名、没有自定义条目时内置 id 原样上报、条目地址非法时退回 id 且上报照常发出。**并验证了这 4 条不是空转**：临时摘掉 `index.js` 的接线后前两条立即变红，恢复后全绿——纯函数绿而调用点没传参，正是本次最容易漏的一种「改了等于没改」。
+- 全套 `node --test test/`：**1158/1158 全绿**（改动前 1145 条，新增 13 条）；`node scripts/build-client.mjs --check` 同步；`node scripts/verify-wiring.mjs` 全部通过。
+
+**站点侧无需改动**：`dsh-site` 的 `/api/e` 对 `pm` 的校验是「清洗后非空、非 `server`/`unknown`」，主机名形态（含 `xn--` 的 IDN）本来就通过，落库与日报查询按 (provider, model) 聚合，不区分 id 与主机名。已用该白名单实测确认 `gw.example.com` / IDN / `localhost` 均不被丢弃。
+
+**改动文件**：`lib/model-usage.js`、`lib/index.js`、`lib/telemetry.js`（承诺改写）、`config.example.yml`（承诺改写）、`test/model-usage.test.js`、`test/model-usage-route.test.js`（新增）、`DECISIONS.md`。
+
 ## DEC-106 provider 按钮按 key 状态分三色：中性 / accent 浅色调 / 实心高亮（2026-12-01）
 
 **背景**：用户原话——「provider tile 设置三种颜色：1. no key est, normal color 2. key set, but not chosen/active, a bit different color 3. chosen, highlight color」。此前 picker 只有两档视觉：默认线框与选中反色；「配了 key 但没选中」只在按钮里多一行「已配置Key」小字，要比较哪几家已经可用，得逐个读小字。

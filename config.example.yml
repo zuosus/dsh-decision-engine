@@ -556,9 +556,14 @@ pointCotTranslate: off
 # 平台、架构、宿主版本、当日决策数、事件类型；此外当有非免费模型的决策时，
 # 附带一组 provider × model 的次数（只有标识与次数，没有 token / 耗时）。
 #
-# 绝不上报：API key、prompt / 工具参数、文件路径、provider 地址、会话内容、
-# 用户名；服务端也不记录 IP。免费模型（server）与无法归因（unknown）的行
-# 不进 provider × model 明细。删掉 analytics.json 即换新身份。
+# provider 一列：内置预设记它的 id（systemone / siliconflow…）；自定义 provider
+# 记它 baseUrl 的**主机名**（如 gw.example.com），因为 custom / custom-2 只是
+# 本机的槽位名。只取主机名——不带协议、端口、路径、查询串，http/https 之外
+# 的一律不发，取不到就退回 id（DEC-109）。
+#
+# 绝不上报：API key、prompt / 工具参数、文件路径、完整的 provider 地址、
+# 会话内容、用户名；服务端也不记录 IP。免费模型（server）与无法归因
+# （unknown）的行不进 provider × model 明细。删掉 analytics.json 即换新身份。
 # 这一项同样受匿名统计档位管理：off 时整条上报都不发，自然也不含明细。
 #
 #   off      完全联网都不做（连版本检查都没有）
