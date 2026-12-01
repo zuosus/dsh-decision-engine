@@ -32,7 +32,7 @@
 
 另有一条时序断言：`apply()` 返回时下发请求数必须仍是 0——启动路径不等网络。
 
-**验证**：`node --test test/backup-prefetch-startup.test.js` 4/4；全套 `node --test test/` **1175 通过 / 4 失败**，4 条失败全部是既有的 `test/providers.test.js`（`tokenhub` 已由 `7ffe1cd` 从 `lib/providers.json` 删除，但该测试文件仍断言它存在）——与本次改动无关，改动前在 `main` 上同样失败（`git stash` 前后对比确认）。
+**验证**：`node --test test/backup-prefetch-startup.test.js` 4/4；全套 `node --test test/` 在 `main` 上改动前 **1168 通过 / 7 失败（共 1175）**，改动后 **1172 通过 / 7 失败（共 1179）**——新增的 4 条全过，失败数一条未增，无回归。7 条失败全部既有：`test/providers.test.js` 的 6 条（`tokenhub` 已由 `7ffe1cd` 从 `lib/providers.json` 删除，但测试文件仍断言它存在），以及 `test/sandbox-escalation.test.js` 的 1 条对绝对路径敏感的用例（它只在主仓路径下失败，在 worktree 路径下通过；单独跑该文件 15/15 全绿）。两者都与本次改动无关。
 
 **改动文件**：`lib/index.js`（启动链接线 + `prefetchBackupConfig` 之外的 `refreshProbes` 注释更正 + `freeModelCandidate` schema 描述更正）、`test/backup-prefetch-startup.test.js`（新增）、`README.md`、`README.zh.md`、`config.example.yml`、`DECISIONS.md`。
 
