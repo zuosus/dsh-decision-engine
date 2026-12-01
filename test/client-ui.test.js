@@ -2710,13 +2710,13 @@ test("滑块独占一整行，没被塞进 rowLine 的右半边（真机竖排�
   for (const button of stopButtons) {
     const className = button.props.className ?? "";
     assert.ok(
-      className.split(/\s+/).includes("de-tolerance__stop"),
-      "落点必须带 de-tolerance__stop 类，样式由 client.config.css 提供",
+      className.split(/\s+/).includes("de-cfg__seg-item"),
+      "落点必须带 de-cfg__seg-item 类，与密钥保存位置共用分段控件（DEC-110）",
     );
   }
   // CSS 里必须钉住 nowrap（DEC-088 把样式从内联搬到了样式源）。
   const css = readFileSync(new URL("../lib/client.config.css", import.meta.url), "utf8");
-  assert.match(css, /\.de-tolerance__stop[^{}]*\{[^}]*white-space:\s*nowrap/,
+  assert.match(css, /\.de-cfg__seg--block \.de-cfg__seg-item[^{}]*\{[^}]*white-space:\s*nowrap/,
     "CSS 必须让档位标签不换行（否则中文会竖着叠成一列）");
 
   /**
@@ -3702,7 +3702,11 @@ test("决策模型参与点：三态按钮有 aria-pressed，当前模式由 CSS
   (function walk(node) {
     if (node === null || node === undefined || typeof node !== "object") return;
     if (Array.isArray(node)) return node.forEach(walk);
-    if (node.type === "div" && (node.props?.className ?? "").split(/\s+/).includes("de-cfg__seg")) {
+    // DEC-110 起人工审核比例也用 de-cfg__seg--block：它是四档，不是三态按钮，
+    // 用 aria-label 把它排除；否则这里会数成 3 组。
+    if (node.type === "div"
+      && (node.props?.className ?? "").split(/\s+/).includes("de-cfg__seg")
+      && node.props?.["aria-label"] !== "人工审核比例") {
       groups.push(node);
     }
     (node.children ?? []).forEach(walk);

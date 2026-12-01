@@ -1,6 +1,21 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-110 人工审核比例改用与密钥保存位置相同的分段控件（2026-12-01）
+
+**背景**：用户原话——「Review tolerance 的选择控件目前并不是 segmented control，而是 buttons 挨到一起。请修改为 API key storage 里的那种 segmented control」。DEC-095 给 tolerance 做的是「共一条外框 + 段间分隔线」的 iOS 式外形；DEC-107 给 API key storage 做的是「2px 内衬 + 缝隙 + 选中色块」的分段控件。同一页两种分段外形并存，用户点名要后者。
+
+**决定**：
+
+1. **DOM 统一**：ToleranceSlider 的容器换成 `de-cfg__seg de-cfg__seg--block`（带 `role="group"` / `aria-label`），四档换成 `de-cfg__seg-item`。`de-tolerance__stop` / `de-tolerance__stops` 从 bundle 与 CSS 规则里清零，只留 `.de-tolerance` 作外层容器（标题、脚注、说明）。
+2. **CSS 统一并解除 `.de-settings` 作用域**：DEC-085/107 的 `.de-cfg__seg*` 规则原本只在 `.de-settings` 下生效。tolerance 还渲染在「决策」会话页（无该外壳），因此把整套规则提升为全局类选择器，并把宿主语义令牌（`--de-text` / `--de-border` / `--de-accent` 等）挂在 `.de-cfg__seg` 自身——沿用 DEC-088 对 `.de-tolerance` 的做法，两处都能拿到同一套配色。
+3. **保留三态按钮的语义**：决策点三态沿用 `data-tone` 绿/琥珀规则与 `aria-pressed`；`.de-cfg__seg--block` 只是块级尺寸修饰，不改变它们的选中色。
+4. **测试先红后绿**：新增 `test/tolerance-segmented-unified.test.js` 4 条（两页 DOM、旧类清零、CSS 外形、令牌）；改写 `test/tolerance-design.test.js`、`test/config-design.test.js`、`test/client-ui.test.js`、`test/client-decisions-view.test.js` 中钉住旧外形与新作用域的断言。实现前新文件 3/4 红；实现后全套 **1170/1170** 通过，`build-client --check` 与 `verify-wiring` 全绿。
+
+**为什么**：同页里「一个控件两种长相」正是 DEC-107 反对的「缝隙把一条轴切成几块」的同类问题——只是这次切在**控件之间**而不是档位之间。复用同一组类名也省掉了两套 CSS 各改一次的漂移风险。
+
+**改动文件**：`lib/client-src/15-config-values-and-url.js`、`lib/client.config.css`、`lib/client.js`（构建产物）、`test/tolerance-segmented-unified.test.js`（新增）、`test/tolerance-design.test.js`、`test/config-design.test.js`、`test/client-ui.test.js`、`test/client-decisions-view.test.js`、`DECISIONS.md`。
+
 ## DEC-108 自定义 provider 的「删除配置」删的是整条条目，不是它的 key（2026-12-01）
 
 **背景**：用户原话——「我有一个 custom provider，但是我不想用了，点击它的 Delete Config 按钮却并没有生效，配置都在，而且 custom 作为 provider 还是显示着。应该删除这个 custom button 才对（只有 custom 才需要删除，其他 preset provider button 的 delete config 不会删除按钮）」。DEC-080 把「删除配置」定义成「只删该 provider 的 API Key」，那条决定对内置预设是对的（预设按钮是代码里写死的，删不掉也不该删），但自定义条目的按钮是**用户自己建出来的**，界面上没有第二个入口能把它去掉——「只删 key」等于让它永远消失不了。

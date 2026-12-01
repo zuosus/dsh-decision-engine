@@ -1,20 +1,11 @@
 /**
- * 「人工审核比例」控件的**设计验收**（DEC-088 立底，DEC-095 改 iOS 式分段控件）。
+ * 「人工审核比例」控件的**设计验收**。
  *
- * 为什么单独一个文件：`client-ui.test.js` 只检查文案与 aria-pressed，
- * `config-design.test.js` 只守配置页的 provider / 模型 picker。滑块曾经用
- * 内联硬编码的靛蓝圆点和一条穿过所有圆点的细线来画——配色在宿主主题切换时
- * 不跟随、细线穿过未选中圆点显得廉价——而这两件事在现有测试里全是绿的。
- *
- * 硬要求：
- *   1. 四档按钮带 `de-tolerance__stop` 类，选中态走 `aria-pressed=true`；
- *   2. 渲染树里没有 `de-tolerance__rail` 轨道横线，不再有东西穿过圆点；
- *   3. 颜色、边框、圆角、间距全部交给 `client.config.css` 的宿主语义令牌，
- *      分片源码里不再出现 `#818cf8` / `#6366f1` / `rgba(128,128,128,…)`；
- *   4. CSS 是 **iOS 式分段控件**（DEC-095）：整组共一条外框与圆角，段与段
- *      **挨着**（gap: 0，没有独立线框按钮之间的缝隙），段间只有一条分隔线；
- *      紧贴选中段的分隔线透明（选中块连成整片），首末段圆角贴合外框；
- *      选中态仍用 `--de-accent` 反色，颜色仍走宿主语义令牌。
+ * DEC-088 去掉贯穿圆点的横线，DEC-095 合并为 iOS 式分段控件，
+ * DEC-110 起与「密钥保存位置」统一为同一套 de-cfg__seg--block 分段控件。
+ * 本文件守住仍然有效的约束：四档一整块、选中走 aria-pressed、标签不换行、
+ * 颜色全走宿主语义令牌、不再有旧轨道横线与硬编码配色。
+ * 与 API key storage 共用控件的外形细节由 tolerance-segmented-unified.test.js 守。
  */
 
 import test from "node:test";
@@ -120,13 +111,16 @@ function nodes(node, predicate = () => true, out = []) {
 }
 const hasClass = (node, name) => (node.props?.className ?? "").split(/\s+/).includes(name);
 
-test("配置页四档渲染为带类名的分段按钮，且只有一档选中", async () => {
+test("配置页四档渲染为共用分段控件，且只有一档选中", async () => {
   const root = await renderConfig();
-  const stops = nodes(root, (node) => node.type === "button" && hasClass(node, "de-tolerance__stop"));
+  const seg = nodes(root, (n) => n.props?.className === "de-cfg__seg de-cfg__seg--block"
+    && n.props?.["aria-label"] === "人工审核比例");
+  assert.equal(seg.length, 1, "应有一个 tolerance 分段控件容器");
+  const stops = nodes(seg[0], (n) => n.type === "button" && hasClass(n, "de-cfg__seg-item"));
   assert.equal(stops.length, 4, `应有四个分段按钮，实际 ${stops.length}`);
   const active = stops.filter((node) => node.props["aria-pressed"] === true);
   assert.equal(active.length, 1, "只能有一个选中档位");
-  assert.equal(nodes(root, (node) => node.props["aria-pressed"] === undefined && node.props.className === "de-tolerance__rail").length, 0,
+  assert.equal(nodes(root, (node) => node.props?.className === "de-tolerance__rail").length, 0,
     "不应再渲染贯穿圆点的轨道横线");
 });
 
@@ -136,8 +130,6 @@ test("轨道横线与内联硬编码颜色已从源码移除", () => {
       `bundle 里仍残留旧的 ${key} 内联样式`);
   }
   assert.equal(/toleranceRail/.test(CSS), false, "CSS 里不该有轨道横线");
-  // 旧滑块样式专属的硬编码配色（#818cf8 圆点 / #6366f1 实心）不该再出现
-  // 在滑块组件附近；bundle 其它地方（审批卡按钮）的配色不在本条管辖范围。
   const sliderSource = BUNDLE.slice(
     BUNDLE.indexOf("function ToleranceSlider"),
     BUNDLE.indexOf("function providerText"),
@@ -147,57 +139,20 @@ test("轨道横线与内联硬编码颜色已从源码移除", () => {
   }
 });
 
-test("CSS 用宿主语义令牌画 iOS 式分段控件：共一条外框、段间只留分隔线", () => {
-  // 规则体提取：给选择器行的**字面量**（含结尾的逗号或空格，保证唯一），
-  // 返回它第一条规则的正文（不含花括号）。
-  const rule = (selectorLiteral) => {
-    const index = CSS.indexOf(selectorLiteral);
-    assert.ok(index >= 0, `CSS 缺少 ${selectorLiteral}`);
-    const open = CSS.indexOf("{", index);
-    const close = CSS.indexOf("}", open);
-    assert.ok(open >= 0 && close > open, `规则 ${selectorLiteral} 没有闭合的花括号`);
-    return CSS.slice(open + 1, close);
-  };
-
-  // —— 令牌定义在 .de-tolerance 自己身上：这样「决策」会话页（不在
-  // .de-settings 外壳里）也能拿到同一套语义色。这一条沿用 DEC-088。
-  const container = rule(".de-settings .de-tolerance, .de-tolerance {");
+test("CSS 用宿主语义令牌画分段控件：令牌在控件自身、标签不换行、选中反色", () => {
+  // 令牌定义在 .de-cfg__seg 自己身上：决策历史页不在 .de-settings 里也需要。
+  const containerMatch = /^\.de-cfg__seg\s*\{([\s\S]*?)\}/m.exec(CSS);
+  assert.ok(containerMatch, "CSS 缺少 .de-cfg__seg 规则");
   for (const token of ["--de-border", "--de-accent", "--de-muted", "--de-surface", "--de-text"]) {
-    assert.match(container, new RegExp(`${token}:\\s*var\\(--dsw-alias-`),
+    assert.match(containerMatch[1], new RegExp(`${token}:\\s*var\\(--dsw-alias-`),
       `${token} 必须映射到宿主语义变量`);
   }
-  assert.match(container, /--de-radius:\s*\d+px/, "圆角令牌有具体像素值");
-
-  // —— 外框在容器上，且段与段**挨着**：这是 iOS 分段控件与「独立线框按钮」
-  // 的分水岭。gap 必须为 0（有缝隙就不是挨着），整组只画一条边框一个圆角。
-  const stops = rule(".de-settings .de-tolerance__stops, .de-tolerance__stops {");
-  assert.match(stops, /gap:\s*0\s*;?/, "分段之间不留缝隙：按钮必须挨着（iOS 式分段控件）");
-  assert.match(stops, /border\s*:\s*1px\s+solid\s+var\(--de-border\)/, "整组共一条外框");
-  assert.match(stops, /border-radius:\s*var\(--de-radius\)/, "外框圆角走 --de-radius");
-
-  // —— 段本身不再有自己的外框与圆角（否则相邻边框会叠成 2px，圆角之间露缝）。
-  const stop = rule(".de-settings .de-tolerance__stop, .de-tolerance__stop {");
-  assert.match(stop, /border\s*:\s*none/, "档位不画独立外框");
-  assert.match(stop, /border-radius:\s*0/, "中间档位不各自圆角");
-  assert.match(stop, /white-space:\s*nowrap/, "档位标签不换行");
-
-  // —— 段间只剩一条分隔线：非首段左边框（1px，语义边框色）。
-  const divider = rule(".de-settings .de-tolerance__stop + .de-tolerance__stop,");
-  assert.match(divider, /border-left\s*:\s*1px\s+solid\s+var\(--de-border\)/,
-    "相邻档位之间画一条分隔线");
-
-  // —— 首末段的圆角贴合外框内侧：半径 = --de-radius 减掉 1px 外框。
-  const first = rule(".de-settings .de-tolerance__stop:first-child,");
-  const last = rule(".de-settings .de-tolerance__stop:last-child,");
-  assert.match(first, /calc\(var\(--de-radius\)\s*-\s*1px\)/, "首段左侧圆角贴合外框");
-  assert.match(last, /calc\(var\(--de-radius\)\s*-\s*1px\)/, "末段右侧圆角贴合外框");
-
-  // —— 选中态：仍用 --de-accent 反色（与 picker 同一语言），且紧贴它的两条
-  // 分隔线透明（iOS 行为：选中段是连成整片的一块，不被线切成两半）。
-  const active = rule('.de-settings .de-tolerance__stop[aria-pressed="true"],');
-  assert.match(active, /var\(--de-accent\)/, "选中态用 --de-accent");
-  assert.match(active, /var\(--dsw-alias-state-business-contrast/, "选中态文字用宿主 contrast 变量");
-  assert.match(active, /border-left-color:\s*transparent/, "选中段左边的分隔线隐藏");
-  const afterActive = rule('.de-settings .de-tolerance__stop[aria-pressed="true"] + .de-tolerance__stop,');
-  assert.match(afterActive, /border-left-color:\s*transparent/, "选中段右边的分隔线隐藏");
+  // 段标签不换行，否则中文档位会竖着叠成一列。
+  assert.match(CSS, /\.de-cfg__seg--block \.de-cfg__seg-item[^{}]*\{[^}]*white-space:\s*nowrap/,
+    "档位标签不换行");
+  // 选中态仍是 --de-accent 反色。
+  const activeMatch = /^\.de-cfg__seg-item\[aria-pressed="true"\]\s*\{([\s\S]*?)\}/m.exec(CSS);
+  assert.ok(activeMatch, "CSS 缺少选中态规则");
+  assert.match(activeMatch[1], /var\(--de-accent\)/, "选中态用 --de-accent");
+  assert.match(activeMatch[1], /var\(--dsw-alias-state-business-contrast/, "选中态文字用宿主 contrast 变量");
 });

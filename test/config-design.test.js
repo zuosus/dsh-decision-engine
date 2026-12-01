@@ -318,12 +318,13 @@ test("分段控件的外框只画一次，两档等宽并排（DEC-107）", () =
     "旧的两档 grid 类与规则要一并删除，不留死样式");
 });
 
-test("决策模型参与点三态按钮有 scoped CSS 框线与选中态（DEC-085）", () => {
+test("决策模型参与点三态按钮有 CSS 框线与选中态（DEC-085 / DEC-110）", () => {
   // 回归：DEC-070 的通用 `button:not([aria-pressed]) { background: transparent !important }`
   // 覆盖了三态按钮的内联选中色，按钮本身又没有真正的边框——三态成了一排纯文本。
   // 现在三态按钮带 de-cfg__seg / de-cfg__seg-item 类与 aria-pressed，样式交给 CSS。
-  assert.match(css, /\.de-settings\s+\.de-cfg__seg\b[^{}]*\{[^{}]*display\s*:\s*inline-flex\b/,
-    "三态按钮容器要有 scoped inline-flex 布局规则");
+  // DEC-110 起这套规则不再限定 .de-settings（决策历史页也用同一套控件）。
+  assert.match(css, /\.de-cfg__seg\b[^{}]*\{[^{}]*display\s*:\s*inline-flex\b/,
+    "三态按钮容器要有 inline-flex 布局规则");
   assert.match(css, /\.de-cfg__seg-item\b[^{}]*\{[^{}]*border\s*:\s*1px\s+solid\b/,
     "三态按钮要有可见边框（不能只靠内联 border:none）");
   assert.match(css, /\.de-cfg__seg-item\[aria-pressed="true"\]/,

@@ -1938,6 +1938,40 @@ test("英文界面下这个滑块不残留中文（服务端中文标签有词�
   assert.match(text, /Autonomous|Relaxed|Cautious/, "四个段应显示英文");
 });
 
+test("决策历史页的人工审核比例也用与密钥保存位置相同的分段控件（DEC-110）", async () => {
+  const { tree } = await renderDecisions({
+    page: {
+      entries: [],
+      tolerance: tolerancePage(),
+    },
+  });
+  const segs = [];
+  (function walk(node) {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    const cls = String(node.props?.className ?? "").split(/\s+/);
+    if (cls.includes("de-cfg__seg") && cls.includes("de-cfg__seg--block")
+      && node.props?.["aria-label"] === "人工审核比例") segs.push(node);
+    (node.children ?? []).forEach(walk);
+  })(tree);
+  assert.equal(segs.length, 1, "决策历史页应渲染 tolerance 分段控件容器");
+  const items = [];
+  (function walk(node) {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (node.type === "button"
+      && String(node.props?.className ?? "").split(/\s+/).includes("de-cfg__seg-item")) {
+      items.push(node);
+    }
+    (node.children ?? []).forEach(walk);
+  })(segs[0]);
+  assert.equal(items.length, 4, "四档都应是 de-cfg__seg-item");
+  assert.equal(items.filter((n) => n.props?.["aria-pressed"] === true).length, 1,
+    "只能有一档选中");
+  assert.equal(items.some((n) => String(n.props?.className ?? "").includes("de-tolerance__stop")), false,
+    "不应残留旧 de-tolerance__stop 类");
+});
+
 // ------------------------------------------------------------------ 免费模型兜底
 //
 // 「标记」列已经承担了「缓存命中 / 已降级」两种特殊情况。兜底是第三种，
