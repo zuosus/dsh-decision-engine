@@ -220,3 +220,162 @@ test("凭据文件不存在时删除 key 不报错（DEC-080）", async () => {
     cleanup();
   }
 });
+
+/* ============================================================
+ * 自定义 provider 的「删除配置」= 删整条条目（DEC-108）
+ *
+ * 用户反馈：custom provider 点「Delete Config」没生效，配置都在，custom 作为
+ * provider 还显示着；而且只有 custom 需要「删掉按钮」这件事，预设的删除配置
+ * 只删 key、按钮本来也不该消失。
+ *
+ * 两个根因都在服务端：
+ *   1. `DELETE /config/key` 只认 `PROVIDER_PRESETS` 里的内置 id，自定义 id
+ *      一律 400「未知的 provider」——按钮点了等于没点。
+ *   2. 即使把列表提交成 `[]`，老的单槽字段 `customBaseUrl` 还在，于是
+ *      `legacyCustomEntry()` 又把 `custom` 合成回来——条目复活、按钮重现。
+ * ============================================================ */
+
+const CUSTOM_LIST = JSON.stringify([
+  {
+    id: "custom",
+    label: "custom",
+    baseUrl: "https://api.impossibl.com/v1",
+    endpointStyle: "systemone",
+    headers: "",
+    apiKeyEnv: "CUSTOM_API_KEY",
+    model: "",
+  },
+]);
+
+/** 一份「老字段 + 新列表同时存在」的配置：正是用户机器上的形态。 */
+function legacyPlusListConfig() {
+  return [
+    "enabled: true",
+    "provider: custom",
+    `customProviders: '${CUSTOM_LIST}'`,
+    "customBaseUrl: 'https://api.impossibl.com/v1'",
+    "customEndpointStyle: systemone",
+    "customApiKeyEnv:",
+    "customHeaders:",
+    "customModel: convaiinnovations/laya-multilingual",
+    "customApiKey: imp-rt-LEGACYKEY123456",
+    "keyStorage: config",
+    "",
+  ].join("\n");
+}
+
+async function getStatus(routes) {
+  const res = await routes["/api/decision-engine/status"].fetch({
+    method: "GET",
+    url: "http://localhost/api/decision-engine/status",
+  });
+  return res.json();
+}
+
+test("删除自定义 provider：DELETE /config/key 删掉整条条目，不再是 400（DEC-108）", async () => {
+  const { routes, cleanup } = setup({ config: legacyPlusListConfig() });
+  try {
+    const before = await getStatus(routes);
+    assert.equal(before.customProviders.length, 1, "前置：应有一条自定义条目");
+
+    const { status, data } = await callDeleteKey(routes, { provider: "custom" });
+    assert.equal(status, 200, `删除自定义 provider 应成功，实际：${JSON.stringify(data)}`);
+    assert.deepEqual(data.customProviders, [], "返回状态里该条目应已消失");
+
+    const after = await getStatus(routes);
+    assert.deepEqual(after.customProviders, [], "重新读状态条目仍应消失");
+    assert.equal(
+      after.providerCatalog.some((item) => item.userDefined === true),
+      false,
+      "catalog 里不应再有自定义按钮——这正是用户要求的「删掉这个 custom button」",
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("删除自定义 provider 必须清掉老的单槽字段，否则条目会复活（DEC-108）", async () => {
+  const { routes, configPath, cleanup } = setup({ config: legacyPlusListConfig() });
+  try {
+    await callDeleteKey(routes, { provider: "custom" });
+    const yml = readFileSync(configPath, "utf8");
+    // 老字段只要还留着地址，legacyCustomEntry() 就会把 custom 合成回来。
+    const urlLine = yml.split("\n").find((line) => line.startsWith("customBaseUrl:"));
+    assert.ok(urlLine !== undefined, "字段本身保留（不破坏注释），但值必须被清空");
+    assert.equal(
+      urlLine.replace("customBaseUrl:", "").trim().replace(/^['"]|['"]$/g, ""),
+      "",
+      `customBaseUrl 必须清空，实际这一行是：${urlLine}`,
+    );
+    assert.equal(yml.includes("imp-rt-LEGACYKEY123456"), false, "老字段里的明文 key 也要一并清掉");
+
+    const after = await getStatus(routes);
+    assert.deepEqual(after.customProviders, [], "清掉老字段后条目不能再被合成回来");
+  } finally {
+    cleanup();
+  }
+});
+
+test("删除自定义 provider 后选中项回落到内置预设，不留悬空 id（DEC-108）", async () => {
+  const { routes, configPath, cleanup } = setup({ config: legacyPlusListConfig() });
+  try {
+    await callDeleteKey(routes, { provider: "custom" });
+    const after = await getStatus(routes);
+    assert.notEqual(after.provider, "custom", "不能留下指向已删条目的 provider");
+    assert.equal(after.providerValid, true, "回落后的预设必须是可用的");
+    const yml = readFileSync(configPath, "utf8");
+    assert.equal(
+      yml.split("\n").some((line) => line.trim() === "provider: custom"),
+      false,
+      "provider 行不能还是 custom",
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("只删目标条目：同名的另一条自定义 provider 不受影响（DEC-108）", async () => {
+  const twoCustom = JSON.stringify([
+    { id: "custom", label: "custom", baseUrl: "https://a.example.com/v1", endpointStyle: "auto", apiKeyEnv: "A_KEY" },
+    { id: "gw2", label: "网关二", baseUrl: "https://b.example.com/v1", endpointStyle: "auto", apiKeyEnv: "B_KEY" },
+  ]);
+  const { routes, cleanup } = setup({
+    config: ["provider: custom", `customProviders: '${twoCustom}'`, "keyStorage: config", ""].join("\n"),
+  });
+  try {
+    const { status } = await callDeleteKey(routes, { provider: "custom" });
+    assert.equal(status, 200);
+    const after = await getStatus(routes);
+    assert.deepEqual(after.customProviders.map((item) => item.id), ["gw2"], "只删 custom，gw2 必须还在");
+  } finally {
+    cleanup();
+  }
+});
+
+test("内置预设的删除配置仍然只删 key，不删 provider 按钮（DEC-108）", async () => {
+  const { routes, configPath, cleanup } = setup({
+    config: [
+      "provider: systemone",
+      "keyStorage: config",
+      "systemoneApiKey: sk-PLAINTEXT-1234567890",
+      "systemoneModel: keep-model",
+      "enabled: true",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const { status } = await callDeleteKey(routes, { provider: "systemone" });
+    assert.equal(status, 200);
+    const after = await getStatus(routes);
+    // 预设按钮必须还在（用户原话：其他 preset provider button 的 delete config 不会删除按钮）。
+    assert.ok(
+      after.providerCatalog.some((item) => item.id === "systemone"),
+      "内置预设按钮不能因为删 key 而消失",
+    );
+    assert.equal(after.provider, "systemone", "选中项不变");
+    assert.equal(after.keyStatus?.systemone?.configured, false, "key 应已删除");
+    assert.ok(readFileSync(configPath, "utf8").includes("systemoneModel: keep-model"), "模型等配置保留");
+  } finally {
+    cleanup();
+  }
+});

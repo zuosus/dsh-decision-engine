@@ -3779,3 +3779,101 @@ test("配置页把「端点要求」渲染出来（否则开了开关没生效�
     "没有 requirement 的点不该多出一行空提示",
   );
 });
+
+/* ============================================================
+ * custom 的「删除配置」= 删掉整个按钮（DEC-108）
+ *
+ * 用户原话：「点击它的 Delete Config 按钮却并没有生效，配置都在，而且 custom
+ * 作为 provider 还是显示着。应该删除这个 custom button 才对（只有 custom 才
+ * 需要删除，其他 preset provider button 的 delete config 不会删除按钮）」。
+ * ============================================================ */
+
+/** 选中一条自定义 provider 的完整夹具。 */
+function customSelectedState() {
+  const entry = {
+    id: "custom", label: "公司网关", baseUrl: "https://a.dev/v1", endpointStyle: "auto",
+    headers: "", apiKeyEnv: "A_KEY", model: "",
+    keyConfigured: true, keyHint: "…abcd", valid: true, error: "",
+  };
+  const base = stateWith({
+    provider: "custom",
+    providerLabel: "公司网关",
+    customBaseUrl: "https://a.dev/v1",
+    customProviders: [entry],
+    keyStorage: "config",
+  });
+  const catalog = (base.providerCatalog ?? []).map((item) =>
+    item.id === "custom" ? { ...item, userDefined: true, label: "公司网关" } : item,
+  );
+  if (!catalog.some((item) => item.id === "custom")) {
+    catalog.push({ ...customCatalogItem(), id: "custom", label: "公司网关" });
+  }
+  return {
+    ...base,
+    providerCatalog: catalog,
+    customProviders: [entry],
+    keyStatus: { ...base.keyStatus, custom: { configured: true, hint: "…abcd", refName: "A_KEY", keyField: "", source: "config", sourceLabel: "config.yml 的 A_KEY" } },
+  };
+}
+
+function customCatalogItem(over = {}) {
+  return {
+    id: "custom", label: "公司网关", labelEn: "公司网关",
+    baseUrl: "https://a.dev/v1", endpointStyle: "auto", protocol: "systemone",
+    capabilities: { thinkMode: true }, supportsThinkMode: true, defaultModel: "",
+    apiKeyEnv: "A_KEY", keyField: "", modelField: "", keyEnvField: "",
+    requiresModel: false, models: [], modelCapabilities: {}, knownModels: [],
+    hint: "自定义决策服务", hintEn: "Custom decision service",
+    customizable: true, userDefined: true, ...over,
+  };
+}
+
+test("选中自定义 provider 时，删除配置行说的是「删掉这个 provider」而不是只删 key（DEC-108）", async () => {
+  const { tree } = await render(customSelectedState(), {
+    slots: { [SLOTS.decisions]: decisionsFixture },
+  });
+  const rowNode = connectionRow(tree, "deleteKey");
+  assert.ok(rowNode !== undefined && rowNode !== null, "自定义 provider 应有删除配置行");
+  const rowText = textsOf(rowNode).join("\n");
+  assert.ok(
+    rowText.includes("provider"),
+    `自定义 provider 的删除行必须说明它删的是整条 provider，实际：${rowText}`,
+  );
+  assert.equal(
+    rowText.includes("只删除该 provider 的 API Key") || rowText.includes("API Key（保留模型"),
+    false,
+    `自定义 provider 不能沿用「只删 API Key」的说法，实际：${rowText}`,
+  );
+});
+
+test("点自定义 provider 的删除配置后，提交的列表里该条目消失（DEC-108）", async () => {
+  const { tree } = await render(customSelectedState(), {
+    slots: { [SLOTS.decisions]: decisionsFixture },
+  });
+  const rowNode = connectionRow(tree, "deleteKey");
+  const button = findNode(rowNode, (node) => node.type === "button");
+  assert.ok(button !== undefined && button !== null, "删除配置行应有按钮");
+
+  const originalConfirm = globalThis.confirm;
+  globalThis.confirm = () => true;
+  const stub = stubFetch();
+  try {
+    await button.props.onClick();
+    const puts = stub.calls.filter(
+      (call) => call.init?.method === "PUT" && call.url.includes("/api/decision-engine/config"),
+    );
+    assert.ok(puts.length >= 1, `删除后应发出保存请求，实际 ${stub.calls.length} 次调用`);
+    const bodies = puts.map((call) => JSON.parse(call.init.body));
+    const withList = bodies.find((body) => Object.hasOwn(body, "customProviders"));
+    assert.ok(withList !== undefined, `保存请求里必须带 customProviders，实际：${JSON.stringify(bodies)}`);
+    assert.equal(
+      JSON.parse(withList.customProviders).length,
+      0,
+      `删掉最后一条后必须提交空数组（不是不提交），实际：${withList.customProviders}`,
+    );
+    assert.notEqual(withList.provider, "custom", "选中项必须回落到内置预设");
+  } finally {
+    stub.restore();
+    globalThis.confirm = originalConfirm;
+  }
+});

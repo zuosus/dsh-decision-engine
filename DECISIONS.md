@@ -1,6 +1,34 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-108 自定义 provider 的「删除配置」删的是整条条目，不是它的 key（2026-12-01）
+
+**背景**：用户原话——「我有一个 custom provider，但是我不想用了，点击它的 Delete Config 按钮却并没有生效，配置都在，而且 custom 作为 provider 还是显示着。应该删除这个 custom button 才对（只有 custom 才需要删除，其他 preset provider button 的 delete config 不会删除按钮）」。DEC-080 把「删除配置」定义成「只删该 provider 的 API Key」，那条决定对内置预设是对的（预设按钮是代码里写死的，删不掉也不该删），但自定义条目的按钮是**用户自己建出来的**，界面上没有第二个入口能把它去掉——「只删 key」等于让它永远消失不了。
+
+**三个根因**（都用真实 `apply()` + 路由 + 客户端渲染复现过，不是推断）：
+
+1. **服务端根本不认这个 id**：`DELETE /api/decision-engine/config/key` 只查 `PROVIDER_PRESETS[id]`。`custom` 从 DEC-101 起已经不在预设表里，于是每一次删除都回 400「未知的 provider: custom」——按钮点了等于没点。
+2. **删了会被合成回来**：即使把 `customProviders` 提交成 `[]`，`customProviderList()` 在列表为空时会回落到 `legacyCustomEntry()`，只要老的单槽字段 `customBaseUrl` 还留着地址，那条 `custom` 就**重新出现**。这正是用户说的「配置都在」。
+3. **空列表提交不出去**：`configPatchOf()` 的条件是 `customList.length > 0`，本意是「草稿没有这一项就不提交」（DEC-101 为防无关保存清空全部条目）。它把「草稿为空且用户没动过」和「草稿为空且用户刚删掉最后一条」混成了一件事——后者必须发 `[]`，否则删除是静默无效的：界面按钮消失，落盘的 `customProviders` 一个字节没变。
+
+**决定**：
+
+1. **同一个按钮、两种语义，按 `isCustom` 分派**。内置预设仍只删 key（DEC-080 原样保留），自定义条目删整条。文案也分开：「删除当前 provider 的 API Key（保留模型、地址等其它设置）」vs「删除这个自定义 provider（从服务提供方列表里移除这一条）」。
+2. **出现条件也不同**：预设要 `keyOk`（没 key 就没什么可删），自定义只要条目在就出现——删的是条目，与它有没有配 key 无关。
+3. **服务端把删除条目做成独立的 `deleteCustomProviderEntry()`**，三件事一起做：从列表摘掉那一条；列表删空时**清空老的单槽字段**（`customBaseUrl` / `customApiKey` 等置空，字段本身保留成空行以不破坏用户注释）；`cfg.provider` 正是被删 id 时回落到 `DEFAULT_PROVIDER`。少做第三件的后果是留一个指向已删条目的 `provider`，下一次任何保存都会被拒成「未知 provider」。
+4. **提交侧的闸换成「列表是否被用户动过」**（`values.customDraftTouched`），不再用「非空」。标记由持有 state 的分片给出（`customDraftState !== null`），各改动点也显式带上，两条路径都能命中。
+5. **删条目要弹一次确认**，与删 key 同一规则——它删的是按钮本身，误触后只能重建。
+
+**为什么**：
+
+- **为什么不给预设也加删除**：预设来自 `providers.json`，删掉一条等于改代码；用户要的是「别再用这家」而不是「从插件里抹掉这家」。真正的诉求「不显示这个按钮」只对自定义条目成立。
+- **为什么清老字段而不是让 `legacyCustomEntry()` 也判列表被显式清空过**：老字段是**升级兼容层**，它的存在意义是「列表为空时老用户还能用」。要让「用户主动删空」与「从没配过」可区分，就得再存一个「已迁移」标记——多一个状态、多一种半真形态。直接把地址清掉，两种状态自然合一，且用户机器上那份明文 key 也一并消失（顺带堵掉一个「删了条目、key 还躺在 yml 里」的破口）。
+- **为什么删除走 `DELETE /config/key` 而不是新开一条 `/config/provider`**：同一个按钮、同一次点击，两条路径会让「删的是 key 还是条目」这个判断在前后端各有一份。现在语义由服务端按 id 自己判定（在内置表里 → 删 key；在自定义列表里 → 删条目），前端只发 id。
+
+**红→绿**：`test/delete-key-route.test.js` 新增 5 条（删条目成功不再 400 / 老字段被清空且明文 key 消失 / 选中项回落且 `providerValid` / 只删目标条目另一条不受影响 / 预设仍只删 key 且按钮还在），实现前 4 条红（第一条就失败在 `400 !== 200`）、第 5 条绿（保护既有行为）；`test/client-ui.test.js` 新增 2 条（自定义的删除行说删 provider 而不是删 key / 点删除后提交的列表为空且 provider 回落），实现前 2 条全红。实现后全套 **1152/1152** 绿，`build-client --check` 与 `verify-wiring` 同绿。另用真实 `apply()` 端到端复跑用户机器上的那份配置形态（`customProviders` 与 `customBaseUrl` 并存），删除后 catalog 里自定义项为空、`provider` 回落 `systemone`、yml 里 `customProviders: '[]'` 且老字段全空。
+
+**改动文件**：`lib/index.js`（`deleteCustomProviderEntry()` + DELETE 路由分派）、`lib/client-src/33-config-page-actions.js`（`deleteCustomEntry` 加确认/回落/清 key 草稿）、`lib/client-src/35-config-page-connection-items.js`（删除配置行按 `isCustom` 分派）、`lib/client-src/16-config-patch-and-format.js`（空列表提交判据）、`lib/client-src/32-config-page-save.js`（`customDraftTouched`）、`lib/client-src/05-i18n-label-dictionary.js`（三条英文文案）、`lib/client.js`（构建产物）、`test/delete-key-route.test.js`、`test/client-ui.test.js`。
+
 ## DEC-106 provider 按钮按 key 状态分三色：中性 / accent 浅色调 / 实心高亮（2026-12-01）
 
 **背景**：用户原话——「provider tile 设置三种颜色：1. no key est, normal color 2. key set, but not chosen/active, a bit different color 3. chosen, highlight color」。此前 picker 只有两档视觉：默认线框与选中反色；「配了 key 但没选中」只在按钮里多一行「已配置Key」小字，要比较哪几家已经可用，得逐个读小字。
