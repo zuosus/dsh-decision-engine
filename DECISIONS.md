@@ -1,6 +1,52 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-114 通道探测的请求体必须走唯一构造器，trial 结论按指纹缓存（2026-12-07）
+
+**背景**：用户观察到插件在向免费通道大量发送同一个「空」请求（`state: {probe: true}`、只有一道 `alive` 题、`think_mode: "never"`），并追问「这种请求有意义吗」。抓到的响应是 `{"answers":{"alive":{"type":"noul","noul":0.001}},...}`——**模型明确回答「这个请求不是良构的」**，而插件只判了 HTTP 200，把这句话整个丢掉了。
+
+**根因（两个，彼此独立）**：
+
+1. **探测体是手写的，已经和真实请求漂移。** `lib/free-probe.js` 的 `trialBody()` 刻意绕开 `buildRequestBody()`（旧注释的理由是「候选只有四个字段，凑不出完整 provider」）。2026-11-23 给 noul 补 `criteria: {true,false}` 的改动只落在构造器里，副本没跟上；`think_mode` 还被硬编码成 `"never"`，而真路径对不支持该字段的端点是**省略**它。于是探测发出的请求按线协议确实畸形——模型那句 `0.001` 是对一份畸形请求的正确回答。后果不止「答非所问」：端砚这类缺 `criteria` 就回 400 的端点，会在测速里被判成 `trial HTTP 400`、降级到 `models` 档，而 `tier` 是排序的第一关键字，一条实际能用的通道因此永远排不到前面，真实的决策请求跟着被改道。
+2. **trial 是真实决策请求，却跟着 5 分钟测速 TTL 一起重生。** 结论回答的是「这条通道认不认决策端点」——通道的静态属性；但旧实现把它塞进 5 分钟一轮的测速里，而 `/status` 由客户端 reconciler 每 60 秒轮询一次（`lib/client-src/41-plugin-registration.js`），GUI 开着就每 5 分钟触发一轮：三条最快通道 × 12 轮 = **每小时 36 个决策 POST，结论从头到尾一样**。DEC-113 只更正了「启动时也测」这条文档偏差，没有触及「trial 不该按延迟的节奏重来」。
+
+**决定**：
+
+1. **请求体只准有一处定义。** `wire-protocol.js` 新增 `buildDecisionBody(target, payload)`：`target` 只要 `{ model, protocol, thinkMode, supportsThinkMode }`，一条候选通道刚好能给全。`buildRequestBody(provider, payload)` 退化成薄壳（把 provider 抽成 target）。热路径、配置页「测试」、通道探测、两个校验脚本此后全部从这一处出去。
+2. **静态守卫钉住「没有第二份实现」**：测试断言 `lib/free-probe.js` 整个文件只有**一处** `JSON.stringify(`，且它必须直接包住 `buildDecisionBody(...)`。手写请求体必然要自己序列化一次，这条判据比「别忘了补字段」更难绕过。
+3. **trial 结论按通道指纹缓存**（`TRIAL_TTL_MS = 30 分钟`）。指纹 = `id + baseUrl + model + key`：服务端换 key / 换地址 / 换模型后旧结论自动失效，`id` 相同也不例外——拿旧结论评价「id 一样但目标已变」的通道是最误导人的复用。指纹只在内存里当键，绝不进 `/status` 或日志。
+4. **只 ping 的轮次用缓存补回档位**（`mergeTrialVerdicts`）：本轮 `failed` 以本轮为准（此刻就是不通）；本轮已有深探测结论时新证据压过缓存；其余情况按 `tierRank` 取更高的一档，并带上它自己的 `latencyMs`——否则一条已证明能裁决的通道会在两轮之间掉回 `ping` 档，排序与默认通道跟着抖。
+5. **`/server-provider` 只重置 `probeState`，不清 `trialVerdicts`**：同一条通道再花一次决策请求得到的答案还是同一个；真换了通道的，指纹自然对不上。
+
+**为什么**：
+
+- **为什么不删掉 trial**：它是唯一能区分「端点活着」与「端点认决策协议」的一档——实测 SiliconFlow 只通 `/systemone`，`/v1/decisions` 回 404；ping 与 models 都抓不到这件事。
+- **为什么不调 TTL 或轮询间隔**：频率不是杠杆。trial 根本不该待在延迟循环里；调小只会让「每小时 36 次」变成「每小时 12 次」，问题依旧。
+- **为什么不拿 `noul: 0.001` 判探测失败**：它是对畸形请求的正确回答，拿它判死会误伤健康端点。修的是请求体本身；形状校验（`answers.alive.type === "noul"`、值落在 [0,1]）**留作后续**，因为它需要与「答案值不参与通过/失败」这条口径一起定，本轮不做。
+- **`0.001` 的教训写在这里而不是只写在代码注释里**：这次漂移是「文档里承诺形状一致、代码里两份实现」的典型；两次改动相隔两周，没人红过。
+
+**红→绿**：新增 `test/probe-body-parity.test.js` 4 条 + `test/trial-verdict-cache.test.js` 8 条 + `test/free-candidates-route.test.js` 1 条端到端。实现前红的是：探针体与 `buildRequestBody` 深比较失败、`criteria` 缺失、静态守卫命中第二处序列化、三个 helper 未导出；实现后 13/13 全绿。
+
+| 用例 | 钉住什么 |
+|---|---|
+| 探针体 = `buildRequestBody` 的结果（逐字深比较） | 形状一致性，不再靠两份代码「长得像」 |
+| 三种 `endpointStyle` 探测体一致 | 协议固定 systemone，只有路径不同 |
+| 单一序列化静态守卫 | 防止有人为省一次 import 再抄一份 |
+| 指纹随 key / model / baseUrl / id 变化 | key 轮换后旧结论不得复用 |
+| TTL 内不重测、过期重测、没结论必测 | 频率语义 |
+| 合并：缓存补档位 / failed 不被盖 / 新证据优先 / 指纹不符不套用 | 只 ping 那几轮的档位与排序稳定 |
+| `probeAll` 的 `trialIds` | 只有点名的通道才做深探测 |
+| 二次「重新获取」零决策探针，且档位仍是 `trial` | 端到端：既省了请求，又没丢结论 |
+
+**验证**：全套 `node --test test/` **1192 通过 1188 / 失败 4（共 1192）**。4 条失败全部是既有问题：`test/providers.test.js` 的 tokenhub 系列（`tokenhub` 已从 `lib/providers.json` 删除、测试仍断言它存在；在 `main` 上单独跑该文件同样是 3 条失败，全量时并发下多出一条同族用例，均与本次改动无关）。`test/save-path.test.js` 在 worktree 下单独跑 8/8。真实出网计数用 `NODE_DEBUG=http2 … | grep -c "Http2Session client: created"`：`main` **17**、本改动后 **16**——没有新增，反而少了一条（少掉的是那一轮 trial 的 POST）。剩余的 16 条是本仓库既有的测试出网问题（见 AGENTS 记录的 17 条事故），不在本次范围。
+
+**已知未做**（写清以免被当成已完成）：
+
+- `ping` / `models` 仍每 5 分钟一轮、由后台 reconciler 的 `/status` 轮询驱动（每小时约 96 个 GET）。真正的修法是让探测只由「配置页真的在看」触发（`/status?probe=1`），本轮刻意没做——它要同时改客户端与路由，属于另一件事。
+- 探测仍然只看状态码，不校验 `answers` 的形状与取值范围（见上）。
+
+**改动文件**：`lib/wire-protocol.js`（`buildDecisionBody` + `buildRequestBody` 变薄壳）、`lib/free-probe.js`（探测体改走构造器、`TRIAL_TTL_MS` / `trialFingerprint` / `shouldTrial` / `mergeTrialVerdicts`、`probeAll` 支持 `trialIds`）、`lib/index.js`（`trialVerdicts` 状态、按需 trial、排序合并缓存结论）、`test/probe-body-parity.test.js`（新增）、`test/trial-verdict-cache.test.js`（新增）、`test/free-candidates-route.test.js`（+1）、`README.md`、`README.zh.md`、`config.example.yml`、`DECISIONS.md`。
+
 ## DEC-113 「启动预取免费配置」这个触发点其实没接上：补上它，并更正测速的同类文档偏差（2026-12-01）
 
 **背景**：用户问「如果用户不打开使用免费模型，但是打开免费模型兜底，这个模型配置会下载吗？」。查代码：会——`prefetchBackupConfig()` 的两道闸正是「`backupModel` 开」且「`serverProvider` 关」，这个组合恰好是它唯一服务的场景。但顺着核对触发点时发现，DEC-075 写下的**三个触发点里「启动」那个从来没接上**：`prefetchBackupConfig()` 全仓只有两处调用，`GET /status`（`lib/index.js:5026`）与 `classify()` 开头（`:2607`）。实测（`DSH_HOME` 指到临时目录、下发端点打桩、跑真实 `apply()`）确认：`apply()` 之后等 3 秒、既不开配置页也不发生决策，下发端点请求数为 **0**。

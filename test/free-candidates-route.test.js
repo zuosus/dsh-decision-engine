@@ -349,3 +349,40 @@ test("关闭「使用免费模型」时不测速、不生效（行为与升级�
     env.restore();
   }
 });
+
+// ---------------------------------------- 6. trial 结论按指纹缓存（DEC-114）
+
+/** 只挑出「探测用的决策请求」：body 里带 `state.probe`。 */
+function trialCalls(env) {
+  return env.decisionCalls.filter((call) => {
+    try {
+      return JSON.parse(String(call.init?.body ?? "{}")).state?.probe === true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+test("trial 结论按通道指纹缓存：第二次重新获取不再重发决策探针", async () => {
+  const env = setup({ seedConfig: FREE_CONFIG });
+  try {
+    await postRefresh(env.routes);
+    const first = trialCalls(env).length;
+    assert.equal(first, 3, `第一轮应对三条通道各做一次 trial，实际 ${first}`);
+
+    env.decisionCalls.length = 0;
+    const second = await postRefresh(env.routes);
+    assert.equal(trialCalls(env).length, 0, "结论没过期时不得再发决策探针");
+
+    // 只做 ping 的那一轮里，缓存结论必须把档位补回去——否则一条已证明能
+    // 裁决的通道会在两轮之间掉档，排序和默认通道跟着抖。
+    const items = second.data.serverProvider.candidates.items;
+    assert.deepEqual(
+      items.map((item) => item.tier),
+      ["trial", "trial", "trial"],
+      `第二次刷新后仍应保留 trial 档，实际 ${JSON.stringify(items.map((item) => item.tier))}`,
+    );
+  } finally {
+    env.restore();
+  }
+});
