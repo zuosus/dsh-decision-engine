@@ -26,7 +26,7 @@ let loadSeq = 0;
 const CJK = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/;
 
 /**
- * StartluxPage 的 useState 顺序（改动这个顺序时同步改这里）。
+ * DecisionEnginePage 的 useState 顺序（改动这个顺序时同步改这里）。
  *
  * 只列本文件要用的槽位；`slowCalls` 是**追加在末尾**的新状态（紧随
  * `dangerConfirmOpen`，理由与其它末尾状态一致：插在中间会把后面全部挪位）。

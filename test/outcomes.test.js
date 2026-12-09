@@ -222,10 +222,10 @@ test("写入路径：裁决在拿到裁决之后才写进统计记录", async ()
   // 实测 stats.jsonl 里 132 条实时记录的 action 是空串。
   const dir = await mkdtemp(join(tmpdir(), "de-outcome-"));
   try {
-    const { StartluxClient } = await import("../lib/index.js");
+    const { DecisionEngineClient } = await import("../lib/index.js");
     const { createDecisionRunner } = await import("../lib/engine.js");
     const store = new StatsStore({ dir });
-    const client = new StartluxClient({
+    const client = new DecisionEngineClient({
       getConfig: () => ({
         provider: "systemone",
         systemoneApiKey: "k",
@@ -278,10 +278,10 @@ test("写入路径：裁决在拿到裁决之后才写进统计记录", async ()
 test("写入路径：答案形状不符时记「未裁决」，不记成放行", async () => {
   const dir = await mkdtemp(join(tmpdir(), "de-outcome-"));
   try {
-    const { StartluxClient } = await import("../lib/index.js");
+    const { DecisionEngineClient } = await import("../lib/index.js");
     const { createDecisionRunner } = await import("../lib/engine.js");
     const store = new StatsStore({ dir });
-    const client = new StartluxClient({
+    const client = new DecisionEngineClient({
       getConfig: () => ({
         provider: "systemone",
         systemoneApiKey: "k",
@@ -327,9 +327,9 @@ test("写入路径：答案形状不符时记「未裁决」，不记成放行",
 test("写入路径：降级也记统计（否则历史降级会凭空消失）", async () => {
   const dir = await mkdtemp(join(tmpdir(), "de-outcome-"));
   try {
-    const { StartluxClient } = await import("../lib/index.js");
+    const { DecisionEngineClient } = await import("../lib/index.js");
     const store = new StatsStore({ dir });
-    const client = new StartluxClient({
+    const client = new DecisionEngineClient({
       getConfig: () => ({
         provider: "systemone",
         systemoneApiKey: "k",

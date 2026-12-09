@@ -150,7 +150,7 @@ test("skillPick：建议属于候选集时仍然拦下并指路（回归：不�
 
   assert.equal(calls.length, 1);
   assert.equal(decision.kind, "deny");
-  assert.equal(decision.info.code, "STARTLUX_SKILLPICK_REDIRECT");
+  assert.equal(decision.info.code, "DECISION_ENGINE_SKILLPICK_REDIRECT");
   assert.equal(decision.info.suggest, "beta");
   assert.match(decision.reason, /beta/);
 });
@@ -288,7 +288,7 @@ test("retrieval：普通查询仍交给模型，判 skip 时 enforce 照样拦�
 
   assert.equal(calls.length, 1, "普通查询必须照旧问模型");
   assert.equal(decision.kind, "deny");
-  assert.equal(decision.info.code, "STARTLUX_RETRIEVAL_SKIP");
+  assert.equal(decision.info.code, "DECISION_ENGINE_RETRIEVAL_SKIP");
 });
 
 test("retrieval：普通查询判 allow 时放行（回归）", async () => {

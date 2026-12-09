@@ -1,6 +1,30 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+
+## DEC-115 旧品牌 StartLux 退出代码与界面，只保留三份对外契约（2026-12-09）
+
+**背景**：仓库早已叫 `dsh-decision-engine`（改名两次：`dsh-startlux-guard` → `dsh-startlux-decision` → 现名），但旧品牌还散在 148 处：导出的类仍叫 `StartluxClient`、三个错误类和三个错误码是 `STARTLUX_*`、`package.json` 还挂着 `startlux` 关键词，最要紧的是**注册时写死的设置项标题还是「StartLux 守卫」/「StartLux Guard」**——`locale/zh.json`、`locale/en.json` 的 `meta.title` 早已是 `Decision Engine`，两处文案各说各话；宿主最终渲染哪一个本次没有实测，但让注册表里留着旧品牌本身就是错的。
+
+**决定**：
+
+1. **自有名称统一到 `DecisionEngine*` / `DECISION_ENGINE_*`**（仓库里已有的 `DecisionEngineNavIcon`、`DECISION_ENGINE_CLIENT_LOADED__` 就是这套惯例）：`StartluxClient` → `DecisionEngineClient`、`StartluxPage` → `DecisionEnginePage`、三个错误类同前缀、`startluxLifecycle` → `decisionEngineLifecycle`。
+2. **界面标题改成 `Decision Engine`**，与 `locale/zh.json`、`locale/en.json` 的 `meta.title` 对齐；i18n 字典里两条旧条目删掉——`"StartLux 守卫"` 与 `"决策引擎": "Decision engine"` 重复，`"StartLux 官方端点…"` 对应的 provider 预设早已不存在，是孤儿键（原文没有 emitter）。
+3. **保留三类字面量，一律不替换**，它们是契约不是品牌：
+   - `startlux.yml` / `dsh-startlux-*`：老用户磁盘上真实存在的文件名与目录名。改掉 = 升级后读不到配置，用户唯一感知是「我的 API key 没了」。
+   - `StartLux Decision` / `StartLux SystemOne`：第三方网关在 `supported_endpoint_types` 里回给我们的类型字符串，是对方的协议常量；改名会让模型下拉静默清空。
+   - `startlux-decision-v1.1-27b-autothink`：服务商真实模型 id，写在遥测样例与 `docs/lessons/` 里。
+4. **注释里提到端点类型的地方改写成语面量本身**（`按 StartLux 系端点类型` → `按 \`StartLux Decision\` / \`StartLux SystemOne\``），这样既不丢信息，也不留裸品牌。
+
+**为什么把边界写成测试而不是靠人眼**：更名从来不是一次性动作——类名、错误码、i18n 文案、关键词会各自漂移，两次改名之后就漂到了「面板标题还是旧品牌」这个状态。新增 `test/brand-rename.test.js` 4 条：扫描全部源码/文档（`DECISIONS.md` 除外，append-only 日志里的旧名是史实），把白名单契约字面量掩码后不许再有裸 `startlux`；另加导出面、面板标题、关键词三条正向断言。以后新增白名单条目必须说清「这是谁的契约」。
+
+**红→绿**：新增 4 条在改动前全红（扫描命中 20+ 文件；`DecisionEngineClient` 未导出；注册标题非 `Decision Engine`；关键词仍有 `startlux`），改动后 4/4 绿。全量 `node --test test/` 1196 项、1192 通过、4 项失败——这 4 项是 `tokenhub` 预设相关的**既有红**（基线 `main` 上同样红，`lib/providers.json` 里没有 `tokenhub`，与本次改名无关）。`node scripts/build-client.mjs --check` 通过（`lib/client.js` 由 `client-src` 重建）。
+
+**代价与遗留**：
+
+- 导出的 `StartluxClient` 改名属于**对包使用者的破坏性变更**，当前版本 2.4.2 若按语义化版本发布需要 major。使用者若 `import { StartluxClient }`，升级后拿到 `undefined`——这一点必须写进发布说明。
+- 三个错误码从 `STARTLUX_*` 变成 `DECISION_ENGINE_*`，对按 `info.code` 做匹配的外部自动化同样是破坏性的。
+- `DECISIONS.md` 里历史条目仍写 `StartluxClient`（append-only，不改写历史）；读旧条目时以本条为准。
 ## DEC-114 通道探测的请求体必须走唯一构造器，trial 结论按指纹缓存（2026-12-07）
 
 **背景**：用户观察到插件在向免费通道大量发送同一个「空」请求（`state: {probe: true}`、只有一道 `alive` 题、`think_mode: "never"`），并追问「这种请求有意义吗」。抓到的响应是 `{"answers":{"alive":{"type":"noul","noul":0.001}},...}`——**模型明确回答「这个请求不是良构的」**，而插件只判了 HTTP 200，把这句话整个丢掉了。

@@ -28,7 +28,7 @@ import {
   classifySlowCall,
   createSlowCallMonitor,
 } from "../lib/slow-calls.js";
-import { apply, StartluxClient } from "../lib/index.js";
+import { apply, DecisionEngineClient } from "../lib/index.js";
 
 /** 一条「真实请求」样本：发出去了、拿到了回复。 */
 function sample(durationMs, over = {}) {
@@ -126,7 +126,7 @@ test("client.recordDecision 会把每次调用的耗时喂给监视器", () => {
   const facts = { point: "authorize", provider: "p", model: "m", durationMs: 12000, inputTokens: 1, outputTokens: 1 };
   // 不注入 statsStore：即使统计这一路被关掉，慢调用判定也必须照常工作
   //（它回答的是「服务商是不是变慢了」，与「记不记统计」无关）。
-  const client = new StartluxClient({ getConfig: () => ({}), slowCalls: monitor });
+  const client = new DecisionEngineClient({ getConfig: () => ({}), slowCalls: monitor });
   for (let index = 0; index < 5; index += 1) client.recordDecision({ facts, ...call });
   assert.equal(monitor.status().active, true);
 
@@ -198,7 +198,7 @@ test("接线断言：apply() 把监视器交给客户端，路由读的是同一
   // 永远显示「正常」，而那正是用户最需要它亮的时刻。
   const source = readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
   assert.match(source, /const slowCalls = createSlowCallMonitor\(/, "apply() 必须建监视器");
-  assert.match(source, /new StartluxClient\(\{[\s\S]{0,4000}?\n\s+slowCalls,/, "客户端必须拿到监视器");
+  assert.match(source, /new DecisionEngineClient\(\{[\s\S]{0,4000}?\n\s+slowCalls,/, "客户端必须拿到监视器");
   assert.match(
     source,
     /path: "\/api\/decision-engine\/slow-calls"[\s\S]{0,400}?slowCalls\.status\(\)/,

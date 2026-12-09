@@ -5,7 +5,7 @@
  * **它真的接在请求路径上**：`classify()` 里若仍读 `body.answers` 当对象，
  * 纯函数全绿而实际每次决策都降级——这正是本插件最忌讳的「配了没反应」。
  *
- * 这里用真实 `StartluxClient` + 桩 fetch 走一遍 classify()，四条承诺：
+ * 这里用真实 `DecisionEngineClient` + 桩 fetch 走一遍 classify()，四条承诺：
  *
  *   1. 请求真的打到 `https://api.openai.com/v1/decisions`，Bearer 鉴权；
  *   2. 请求体是官方形状（input_json + questions 数组 + name），没有 state/think_mode；
@@ -21,7 +21,7 @@ import { join } from "node:path";
 
 // 授权点的四问与解析器在 index.js 里（它不是 POINT_SPECS 的成员：它挂在
 // tools/pre-execute 上，由守卫自己装配）。
-import { StartluxClient, extractGuardAnswers } from "../lib/index.js";
+import { DecisionEngineClient, extractGuardAnswers } from "../lib/index.js";
 
 /** OpenAI 预设的最小配置（关闭缓存与重试，让请求次数可断言）。 */
 const CFG = {
@@ -47,7 +47,7 @@ const CFG = {
 async function makeClient(respond) {
   const dir = await mkdtemp(join(tmpdir(), "dsh-openai-proto-"));
   const calls = [];
-  const client = new StartluxClient({
+  const client = new DecisionEngineClient({
     getConfig: () => CFG,
     logger: { warn() {}, info() {} },
     telemetryDir: dir,

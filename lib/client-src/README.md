@@ -67,7 +67,7 @@ shell 的共享模块表，**加载不了本包的其它源文件**——所以�
 | 40 | 插件注册（`apply` / `inject` / 导出） |
 
 **顺序即作用域**：分片之间是纯拼接，所有代码都在 `factory` 里同一个函数作用域内。
-`StartluxPage` 从 31 号开始、到 39 号结束；**放在 40 号（`39-plugin-registration.js`
+`DecisionEnginePage` 从 31 号开始、到 39 号结束；**放在 40 号（`39-plugin-registration.js`
 之后）的代码已经在组件闭包外面**，那里引用 `h` / `t` / `view` 会直接
 ReferenceError（DEC-099 抽分片时踩过一次）。要往配置页里加代码，前缀必须 < 40。
 

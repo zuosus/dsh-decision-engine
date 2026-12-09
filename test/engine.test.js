@@ -347,7 +347,7 @@ test("检索判为 skip 时 enforce 会拦下", async () => {
     allowNext,
   );
   assert.equal(decision.kind, "deny");
-  assert.equal(decision.info.code, "STARTLUX_RETRIEVAL_SKIP");
+  assert.equal(decision.info.code, "DECISION_ENGINE_RETRIEVAL_SKIP");
 });
 
 test("检索判为 skip 但处于 observe 时放行", async () => {
@@ -430,7 +430,7 @@ test("技能判出更匹配项时拦下并指路", async () => {
     allowNext,
   );
   assert.equal(decision.kind, "deny");
-  assert.equal(decision.info.code, "STARTLUX_SKILLPICK_REDIRECT");
+  assert.equal(decision.info.code, "DECISION_ENGINE_SKILLPICK_REDIRECT");
   assert.equal(decision.info.suggest, "right");
   assert.match(decision.reason, /right/);
 });
@@ -996,7 +996,7 @@ test("翻译：卸载时恢复原方法", async () => {
 // ============================================================================
 // 以下为韧性改造（重试 / 半开冷却 / 测试按钮）新增的用例，只追加，未改动上面任何用例。
 //
-// 这些用例走**真实的 StartluxClient**（而不是本文件上面的假 client）：要验证的
+// 这些用例走**真实的 DecisionEngineClient**（而不是本文件上面的假 client）：要验证的
 // 正是「失败之后客户端怎么处理」——那是它内部的时序逻辑，用假 client 替换掉
 // 就等于把被测对象换掉了。全部注入假 fetchFn，不打网络；遥测目录指向临时目录，
 // 不污染 ~/.dsh。
@@ -1039,11 +1039,11 @@ function resilienceCfg(over = {}) {
   };
 }
 
-/** 造一个真的 StartluxClient；`fetchFn` 收到的每次调用都记进 calls。 */
-function makeResilientClient(StartluxClient, { cfg: cfgOver = {}, fetchFn, dir }) {
+/** 造一个真的 DecisionEngineClient；`fetchFn` 收到的每次调用都记进 calls。 */
+function makeResilientClient(DecisionEngineClient, { cfg: cfgOver = {}, fetchFn, dir }) {
   const cfg = resilienceCfg(cfgOver);
   const calls = [];
-  const client = new StartluxClient({
+  const client = new DecisionEngineClient({
     getConfig: () => cfg,
     logger: { warn() {}, info() {} },
     telemetryDir: dir,
@@ -1089,7 +1089,7 @@ test("韧性：超时重试一次并成功（冷启动首发被掐断后第二�
   const dir = await mkdtemp(join(tmpdir(), "de-retry-timeout-"));
   try {
     let count = 0;
-    const { client, calls } = makeResilientClient(mod.StartluxClient, {
+    const { client, calls } = makeResilientClient(mod.DecisionEngineClient, {
       dir,
       fetchFn: async () => {
         count += 1;
@@ -1115,7 +1115,7 @@ test("韧性：网络错误也重试（连接层抖动重发一次常常就通�
   const dir = await mkdtemp(join(tmpdir(), "de-retry-network-"));
   try {
     let count = 0;
-    const { client, calls } = makeResilientClient(mod.StartluxClient, {
+    const { client, calls } = makeResilientClient(mod.DecisionEngineClient, {
       dir,
       fetchFn: async () => {
         count += 1;
@@ -1136,7 +1136,7 @@ test("韧性：HTTP 500 不重试（服务端故障，重发只多烧一次额�
   if (mod === undefined) return;
   const dir = await mkdtemp(join(tmpdir(), "de-no-retry-500-"));
   try {
-    const { client, calls } = makeResilientClient(mod.StartluxClient, {
+    const { client, calls } = makeResilientClient(mod.DecisionEngineClient, {
       dir,
       fetchFn: async () => ({ ok: false, status: 500, headers: { get: () => undefined }, async text() { return "boom"; }, async json() { return {}; } }),
     });
@@ -1156,7 +1156,7 @@ test("韧性：重试总预算封顶——已耗时超过预算就不再发第�
   try {
     // timeoutMs=1000 → 总预算 min(2×1000, 30000) = 2000ms。
     // 首发耗时 2050ms 才失败：预算已用满，重试只会更慢地失败。
-    const { client, calls } = makeResilientClient(mod.StartluxClient, {
+    const { client, calls } = makeResilientClient(mod.DecisionEngineClient, {
       dir,
       cfg: { timeoutMs: 1000, retryAttempts: 3 },
       fetchFn: async () => {
@@ -1184,7 +1184,7 @@ test("韧性：冷却期内请求被拦（0 毫秒快速降级），试探窗口
   if (mod === undefined) return;
   const dir = await mkdtemp(join(tmpdir(), "de-half-open-"));
   try {
-    const { client, calls } = makeResilientClient(mod.StartluxClient, {
+    const { client, calls } = makeResilientClient(mod.DecisionEngineClient, {
       dir,
       cfg: { failureThreshold: 1, cooldownMs: 60000, cooldownProbeMs: 10000 },
       fetchFn: async () => okResponse(),
@@ -1212,7 +1212,7 @@ test("韧性：试探成功彻底解除冷却（cooldownUntil 与 streak 一起�
   if (mod === undefined) return;
   const dir = await mkdtemp(join(tmpdir(), "de-half-open-ok-"));
   try {
-    const { client } = makeResilientClient(mod.StartluxClient, {
+    const { client } = makeResilientClient(mod.DecisionEngineClient, {
       dir,
       cfg: { failureThreshold: 1, cooldownMs: 60000, cooldownProbeMs: 10000 },
       fetchFn: async () => okResponse(),
@@ -1235,7 +1235,7 @@ test("韧性：试探失败按指数退避延长冷却，并重新封锁试探�
   if (mod === undefined) return;
   const dir = await mkdtemp(join(tmpdir(), "de-half-open-fail-"));
   try {
-    const { client, calls } = makeResilientClient(mod.StartluxClient, {
+    const { client, calls } = makeResilientClient(mod.DecisionEngineClient, {
       dir,
       cfg: { failureThreshold: 1, cooldownMs: 60000, cooldownProbeMs: 10000, retryAttempts: 0 },
       fetchFn: async () => {
@@ -1489,7 +1489,7 @@ test("韧性：retryAttempts=0 时连超时也不重试（配置是硬开关）"
   if (mod === undefined) return;
   const dir = await mkdtemp(join(tmpdir(), "de-retry-off-"));
   try {
-    const { client, calls } = makeResilientClient(mod.StartluxClient, {
+    const { client, calls } = makeResilientClient(mod.DecisionEngineClient, {
       dir,
       cfg: { retryAttempts: 0 },
       fetchFn: async () => {
@@ -1510,7 +1510,7 @@ test("韧性：caller 主动取消时不重试（用户已经不等了）", asyn
   const dir = await mkdtemp(join(tmpdir(), "de-retry-cancel-"));
   try {
     const controller = new AbortController();
-    const { client, calls } = makeResilientClient(mod.StartluxClient, {
+    const { client, calls } = makeResilientClient(mod.DecisionEngineClient, {
       dir,
       fetchFn: async () => {
         controller.abort();
@@ -1531,7 +1531,7 @@ test("韧性：降级遥测的 detail 取值集合没变，只是最终失败多
   const dir = await mkdtemp(join(tmpdir(), "de-retry-telemetry-"));
   try {
     let count = 0;
-    const { client } = makeResilientClient(mod.StartluxClient, {
+    const { client } = makeResilientClient(mod.DecisionEngineClient, {
       dir,
       fetchFn: async () => {
         count += 1;
@@ -1561,7 +1561,7 @@ test("韧性：冷却期内缓存命中不受影响（冷却只拦要出网的�
   if (mod === undefined) return;
   const dir = await mkdtemp(join(tmpdir(), "de-cooldown-cache-"));
   try {
-    const { client, calls } = makeResilientClient(mod.StartluxClient, {
+    const { client, calls } = makeResilientClient(mod.DecisionEngineClient, {
       dir,
       // cacheSize 必须显式打开：resilienceCfg 默认 0 = 禁用缓存，
       // 那样这条测试测的就不是「冷却与缓存的先后关系」了。

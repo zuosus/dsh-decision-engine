@@ -221,7 +221,7 @@ test("所有 provider 分别写各自命名的凭据键，互不覆盖", async (
   }
 });
 
-test("/models：custom 不按 StartLux 类型过滤（用户自己的网关声明的是别的类型）", async () => {
+test("/models：custom 不按 `StartLux Decision` 类型过滤（用户自己的网关声明的是别的类型）", async () => {
   const { home, routes, configPath } = setup();
   const originalFetch = globalThis.fetch;
   try {
@@ -242,7 +242,7 @@ test("/models：custom 不按 StartLux 类型过滤（用户自己的网关声�
     // 先拉一次 status 触发配置加载，再打 /models。
     await routes["/api/decision-engine/status"].fetch({ method: "GET" });
 
-    // 网关的 /v1/models：模型声明的类型不是 StartLux 系（很多网关只声明 chat）。
+    // 网关的 /v1/models：模型声明的类型不是 `StartLux Decision` 系（很多网关只声明 chat）。
     const modelsPayload = {
       data: [
         { id: "m-custom", supported_endpoint_types: ["chat"] },

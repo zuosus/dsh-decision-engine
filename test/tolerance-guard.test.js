@@ -268,7 +268,7 @@ test("自治档不压制 deny：高风险且不可逆仍然被拦下", async () 
     const { decision, nextCalled } = await runGuard(env.listener, { args: { command: "rm -rf /" } });
     assert.equal(nextCalled, false, "自治档不允许把拦截也一并放开");
     assert.equal(decision.kind, "deny", `自治档必须仍返回 deny，实际 ${JSON.stringify(decision)}`);
-    assert.equal(decision.info?.code, "STARTLUX_GUARD_DENY");
+    assert.equal(decision.info?.code, "DECISION_ENGINE_GUARD_DENY");
   } finally {
     env.restore();
   }

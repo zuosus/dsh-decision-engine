@@ -689,12 +689,12 @@ test("遥测只记 API 报的数字，估算值只进统计", async () => {
   // 「服务端到底说了什么」，混入推算值就失去审计意义。
   // 统计有独立的来源标记（inputSource / outputSource），推算值放在那里
   // 才有出处。
-  const { StartluxClient } = await import("../lib/index.js");
+  const { DecisionEngineClient } = await import("../lib/index.js");
   const { createDecisionRunner } = await import("../lib/engine.js");
   const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
   try {
     // 服务方**不返回 usage**：只有估算值可用。
-    const client = new StartluxClient({
+    const client = new DecisionEngineClient({
       getConfig: () => ({
         provider: "systemone",
         systemoneApiKey: "test-key",
@@ -746,10 +746,10 @@ test("降级时遥测也带 provider 与 model：失败也要归因到发起失�
   // 降级记录没有拿到任何答案，本就没有 model——但服务商是知道的。
   // 遥测若不记 provider，回填时这批记录只能整块记成 unknown，
   // 统计页上便是「未知（历史）」。
-  const { StartluxClient } = await import("../lib/index.js");
+  const { DecisionEngineClient } = await import("../lib/index.js");
   const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
   try {
-    const client = new StartluxClient({
+    const client = new DecisionEngineClient({
       getConfig: () => ({
         provider: "systemone",
         systemoneApiKey: "test-key",
@@ -1105,7 +1105,7 @@ test("迁移：已经有 mode 的记录不被覆盖", async () => {
 
 test("inferLegacyProvider：Kev/SemIf→硅基流动，其余 unknown", () => {
   assert.equal(inferLegacyProvider("startlux-decision-v1.1-27b-autothink"), "unknown");
-  assert.equal(inferLegacyProvider("STARTLUX-XYZ"), "unknown");
+  assert.equal(inferLegacyProvider("DECISION_ENGINE-XYZ"), "unknown");
   assert.equal(inferLegacyProvider("Kev-4B"), "siliconflow");
   assert.equal(inferLegacyProvider("kev-4b"), "siliconflow", "大小写不敏感");
   assert.equal(inferLegacyProvider("SemIf"), "siliconflow");

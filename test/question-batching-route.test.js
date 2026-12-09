@@ -7,7 +7,7 @@
  * 守卫却一次都没生效过。GET /v1/models 里每个模型都写着 max_questions，
  * 插件此前完全没有读它。
  *
- * 这里用真实 `StartluxClient` + 桩 fetch 走 classify()，四条承诺：
+ * 这里用真实 `DecisionEngineClient` + 桩 fetch 走 classify()，四条承诺：
  *
  *   1. 超过上限的题目集被拆成**多道题、多次请求**，不是一次全塞进去；
  *   2. 拆出来的请求体各自只含自己那几道题（不是重复发全集）；
@@ -21,7 +21,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { StartluxClient, extractGuardAnswers } from "../lib/index.js";
+import { DecisionEngineClient, extractGuardAnswers } from "../lib/index.js";
 
 /** decisionmodels 预设的最小配置（默认模型 s1-fast，上限 1 题）。 */
 const CFG = {
@@ -47,7 +47,7 @@ const CFG = {
 async function makeClient(respond) {
   const dir = await mkdtemp(join(tmpdir(), "dsh-qbatch-"));
   const calls = [];
-  const client = new StartluxClient({
+  const client = new DecisionEngineClient({
     getConfig: () => CFG,
     logger: { warn() {}, info() {} },
     telemetryDir: dir,
@@ -165,7 +165,7 @@ test("s1-pro 按模型上限 3 拆题：四道题是两发，不是 s1-fast 的�
     };
   });
   try {
-    const proClient = new StartluxClient({
+    const proClient = new DecisionEngineClient({
       getConfig: () => ({ ...CFG, decisionModelsModel: "s1-pro" }),
       logger: { warn() {}, info() {} },
       telemetryDir: dir,
@@ -200,7 +200,7 @@ test("未声明上限的 provider 仍是一次请求发完（行为不变）", a
   });
   try {
     // 换成 systemone（默认 provider，未声明 maxQuestions）。
-    const patched = new StartluxClient({
+    const patched = new DecisionEngineClient({
       getConfig: () => ({ ...CFG, provider: "systemone", systemoneApiKey: "ts_test_key_0123456789" }),
       logger: { warn() {}, info() {} },
       telemetryDir: dir,
@@ -291,7 +291,7 @@ test("未声明上限的服务回 too_many_questions 时，学成 1 并拆开重
   });
   try {
     // systemone 预设没有声明 maxQuestions。
-    const patched = new StartluxClient({
+    const patched = new DecisionEngineClient({
       getConfig: () => ({ ...CFG, provider: "systemone", systemoneApiKey: "ts_test_key_0123456789" }),
       logger: { warn() {}, info() {} },
       telemetryDir: dir,

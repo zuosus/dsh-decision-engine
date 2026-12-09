@@ -4,7 +4,7 @@
 #   mkdir -p ~/.dsh/plugins/dsh-decision-engine
 #   cp config.example.yml ~/.dsh/plugins/dsh-decision-engine/config.yml
 #
-# 文件名是 config.yml：本插件早已不是「只服务 startlux 一家」的插件，
+# 文件名是 config.yml：本插件早已不是「只服务一家决策服务」的插件，
 # 而是任意决策服务（system one / systemone / 硅基流动 / custom）的决策层，
 # 名字里再挂某个服务商只会误导。旧名 startlux.yml 仍会被自动读取并迁移，
 # 升级不需要重新填 key。
@@ -368,7 +368,7 @@ cooldownProbeMs: 10000
 # cooldownMs: 60000         # 首轮冷却时长（上限为其 10 倍）
 # failureThreshold: 3       # 连续失败多少次进入冷却
 
-# 思考模式（startlux 的 think_mode），三档：
+# 思考模式（决策服务的 think_mode），三档：
 #   never  不思考——最省延迟（实测约 1.9s vs 7.2s），默认值，热路径首选
 #   auto   仅在模型自己判断需要时思考——折中
 #   always 总是思考——判断更充分，但每次工具调用约多等 5 秒

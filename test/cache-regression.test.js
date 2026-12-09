@@ -22,7 +22,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { StartluxClient, decideGuard, extractGuardAnswers } from "../lib/index.js";
+import { DecisionEngineClient, decideGuard, extractGuardAnswers } from "../lib/index.js";
 import { POINT_SPECS } from "../lib/points/spec.js";
 
 const LOW_RISK_ANSWERS = {
@@ -46,7 +46,7 @@ function makeClient({ answers = LOW_RISK_ANSWERS, cfg: cfgOver = {} } = {}) {
     guardEnabled: true,
     ...cfgOver,
   };
-  const client = new StartluxClient({
+  const client = new DecisionEngineClient({
     getConfig: () => cfg,
     logger: { warn() {}, info() {} },
     fetchFn: async () => {

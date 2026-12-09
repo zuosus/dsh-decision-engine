@@ -25,7 +25,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-import { apply, StartluxClient } from "../lib/index.js";
+import { apply, DecisionEngineClient } from "../lib/index.js";
 import { DEFAULT_TTL_SECONDS, SERVER_CONFIG_ENDPOINT } from "../lib/server-config.js";
 
 /** 下发的那把 key：够醒目，任何地方出现都能被一眼 grep 到。 */
@@ -260,7 +260,7 @@ test("默认关闭：主模型 429 时只发一条请求，且绝不请求下发
 test("开着且就绪：主模型 429 后自动改用免费端点，用的是下发的那把 key", async () => {
   // 直接驱动 classify()：兜底是**决策**路径的行为，而 POST /test 是
   // 「测你配的那个端点」的诊断工具——让它静默改道，诊断结果就不再回答
-  // 「我配的这个地址通不通」了。因此这里用真实的 StartluxClient，
+  // 「我配的这个地址通不通」了。因此这里用真实的 DecisionEngineClient，
   // 把「此刻可用的下发值」注入进去（apply() 里正是这么接的）。
   const dir = await mkdtemp(join(tmpdir(), "dsh-backup-classify-"));
   try {
@@ -281,7 +281,7 @@ test("开着且就绪：主模型 429 后自动改用免费端点，用的是下
       serverProvider: false,
       backupModel: true,
     };
-    const client = new StartluxClient({
+    const client = new DecisionEngineClient({
       getConfig: () => cfg,
       logger: { warn() {}, info() {} },
       telemetryDir: dir,
@@ -356,7 +356,7 @@ test("兜底成功时归因到 provider=server，并标记 backup=true", async (
       serverProvider: false,
       backupModel: true,
     };
-    const client = new StartluxClient({
+    const client = new DecisionEngineClient({
       getConfig: () => cfg,
       logger: { warn() {}, info() {} },
       telemetryDir: dir,
@@ -408,7 +408,7 @@ test("兜底也失败时保留主模型的失败原因，并记下「试过兜�
       serverProvider: false,
       backupModel: true,
     };
-    const client = new StartluxClient({
+    const client = new DecisionEngineClient({
       getConfig: () => cfg,
       logger: { warn() {}, info() {} },
       telemetryDir: dir,
@@ -474,7 +474,7 @@ test("兜底结果不进缓存：主模型恢复后下一次仍会打主模型",
     };
     let primaryHealthy = false;
     const urls = [];
-    const client = new StartluxClient({
+    const client = new DecisionEngineClient({
       getConfig: () => cfg,
       logger: { warn() {}, info() {} },
       telemetryDir: dir,
@@ -652,7 +652,7 @@ test("统计与决策明细都带 backup 标记（且不影响既有字段）", 
     };
     const { StatsStore } = await import("../lib/stats-store.js");
     const statsStore = new StatsStore({ dir });
-    const client = new StartluxClient({
+    const client = new DecisionEngineClient({
       getConfig: () => cfg,
       logger: { warn() {}, info() {} },
       telemetryDir: dir,
@@ -730,7 +730,7 @@ test("冷却期间若兜底可用：跳过主模型、由兜底接住", async ()
       backupModel: true,
     };
     const urls = [];
-    const client = new StartluxClient({
+    const client = new DecisionEngineClient({
       getConfig: () => cfg,
       logger: { warn() {}, info() {} },
       telemetryDir: dir,
@@ -803,7 +803,7 @@ test("冷却期间兜底不可用：仍报 cooldown（与改动前逐字一致�
       serverProvider: false,
       backupModel: true,
     };
-    const client = new StartluxClient({
+    const client = new DecisionEngineClient({
       getConfig: () => cfg,
       logger: { warn() {}, info() {} },
       telemetryDir: dir,
