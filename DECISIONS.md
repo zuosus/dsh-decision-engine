@@ -1,6 +1,55 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-117 探测要读回答案、结论缓存拆成独立模块，并更正 DEC-114 的三处过度断言（2026-12-10）
+
+**背景**：用户读完 DEC-114 后追问「用尽你的力气回答你的改动是否合理」，并接受了随后的自查结论。自查暴露的不是方向错，而是**证据强度被夸大**，以及**改动本身没有解决用户最初的问题**：他说的「这个请求体没有携带任何有意义的内容」，在 DEC-114 之后依然成立——那次只让请求**良构**，仍然只看 HTTP 状态码，`answers` 从来没被读过。本条同时做两件事：把探测改成真能证明「这条通道会裁决」，并把 DEC-114 里站不住的说法更正掉。
+
+**决定**：
+
+1. **trial 必须读回答案，形状合格才算通过。** 通过判据从「HTTP 2xx」改成「2xx **且** `readNoul(answers, "ready")` 有值」。形状的权威用 `lib/points/spec.js` 的 `readNoul`（`type === "noul"`、有限、落在 [0,1]），不另写一套校验——探测与实跑若各有一套「什么算合格答案」，就会出现「测速说能裁决、实跑解析不出」的老偏差。2xx 但答案不可读落在 `models` 档，错误文案写明是答案的问题。
+2. **题面从反问改成答案确定的陈述，并显式写 criteria。** 由 `Is this request well formed?` 改为 `The request body contains a non-empty questions object.`，`criteria` 自己写清而不是依赖 `normalizeNoulCriteria` 的通用兜底句。理由见「为什么」第 2 条。
+3. **noul 的方向不作通过判据。** 一道明确为真的题答成 0.4 属于模型校准偏差，不是通道不可用；方向原样带在结果的 `answer` 字段里供人判断，并透出到 `/status` 的通道摘要。档位只表示「端点确实答得出来」。
+4. **缓存规则拆成 `lib/trial-cache.js`**（TTL / 指纹 / `shouldTrial` / `mergeTrialVerdicts` / `recordVerdicts`），发请求的实现拆成 `lib/probe-steps.js`（ping / models / trial 各一步 + 注入项上下文），`lib/free-probe.js` 只留「对哪些通道、按什么顺序、怎么并发」。这是 DEC-114 留下的尺寸债：那次把 `free-probe.js` 从 269 推到 **375** 行、`refreshProbes` 从 31 推到 **67** 行，两条都越过本仓库 300 / 40 的目标线。现在：`free-probe.js` **151**、`probe-steps.js` **297**、`trial-cache.js` **149**，`refreshProbes` **36**。
+5. **合并缓存结论时只补档位，不补延迟。** DEC-114 的 `mergeTrialVerdicts` 会把缓存的 `latencyMs`（可能半小时前）一起盖回去，而 `probedAt` 每轮刷新——界面于是显示「刚到测量时间、300ms」，实际那是半小时前的数字。现在延迟永远用本轮的，缓存只提供 `tier`，并带一个 `cachedAt` 说明档位是什么时候判断的。
+6. **`probeAll` 不再把整个 options 展开给 `probeCandidate`**（DEC-114 把 `trialIds` / `trialBudget` 也传了进去），改成显式白名单 `probeOptionsOf`。
+
+**对 DEC-114 的更正（三处，均为过度断言）**：
+
+1. **`noul: 0.001` 的归因撤回。** DEC-114 写「你那个 `noul: 0.001` 就是这份漂移的产物」——这是**未经证实的因果**。缺 `criteria` 是客观事实（可从 diff 读出），但模型那句 0.001 完全可能是在判断「这份请求没有实质内容」（用户的原始观点），而不是「缺字段」。两种解释都成立，当时选了对自己改动有利的那一种。改法本身不需要这个因果：形状同一是独立成立的正确性要求。**更正**：因果降为待验证假设，不写进任何结论。
+2. **「一个会话最多测一两次」撤回。** 30 分钟 TTL 意味着每小时仍到期两轮 × 3 条 = **6 个决策 POST**。相对 DEC-114 之前的 36 个是 **6 倍**下降，不是「一两」。
+3. **h2 连接数的归因撤回。** DEC-114 写「`main` 17、改后 16，反而少了一条」。同一提交连跑三次得到 **15 / 15 / 16**，与 `main` 的 17 无显著差异——那是噪声，不是收益。
+
+**为什么**：
+
+- **为什么「200 但没答案」必须落在 models 而不是 trial**：`trial` 档在排序里压过一切（`tier` 是第一关键字），而一条只会回空壳的通道一旦拿到 `trial`，就会长期压过一条真正能裁决的通道。档位的语义必须是「证据强度」，不是「HTTP 好不好看」。
+- **为什么不把方向做判据**：把 0.4 判成失败，等于用一次模型校准的偏差否掉一条能用的通道；而把 0.4 判成成功，又等于承认「答案是多少都行」。所以只判形状、不判方向，方向给人看。
+- **为什么保留 `models` 这一档而不是二档到底**：`/v1/models` 通过已经证明 key 与地址搭配正确，这与「不收这道题」是两件事；合成一个档会让用户没法区分「我的 key 错了」和「这个端点不认这个题型」。
+- **为什么拆三个文件而不是继续注释**：DEC-114 已经把两个文件推到目标线之外，再往同一个文件加「读答案」只会更糟。按「发请求 / 缓存规则 / 编排」拆，是让每个文件的职责与它的大小同时成立。
+
+**红→绿**：新增/改写 9 条测试，实现前全红（`answer` 未读、空 `answers` 仍判 trial、越界 noul 仍判 trial、非 JSON 响应抛错、题面仍是反问、`merge` 仍覆盖延迟、`recordVerdicts` 未导出）。
+
+| 用例 | 钉住什么 |
+|---|---|
+| trial 成功必须读到合法 noul，答案写进结果 | 通过判据从状态码改成答案 |
+| 2xx 但无 `answers` / `answers` 为空对象 | 「200 壳子」不再算通过 |
+| 拿 `choice` 冒充 `noul` | 题型必须对 |
+| `noul` 越界 / 非数值（1.4、-0.1、NaN、字符串） | 不夹取、判为不可读 |
+| 响应体不是 JSON（HTML 错误页） | 不抛错，退 models |
+| 题面不得是反问、必须带自己的 criteria | 题目本身可解读 |
+| `mergeTrialVerdicts` 只补档位、延迟用本轮的 | 界面不再显示半小时前的数字 |
+| `recordVerdicts` 只刷新深探测过的通道 / 指纹不符即丢弃 | 失败的通道不会每轮重测 |
+| 探针体与 `buildRequestBody` 逐字同形 | DEC-114 的不变式继续成立 |
+
+**验证**：全套 `node --test test/` **1197 通过 / 1201**，4 条失败与 `main` 逐条相同（tokenhub 系列：`tokenhub` 已从 `lib/providers.json` 删除、测试仍断言它存在）。真实出网计数 `NODE_DEBUG=http2 … | grep -c "Http2Session client: created"`：同一提交三次 **15 / 15 / 16**，`main` 17——**不声称任何改善**（见更正 3）。
+
+**仍然没做**（写清以免被当成已完成）：
+
+- `ping` / `models` 仍由后台 reconciler 的 `/status` 轮询驱动，GUI 开着时每 5 分钟一轮、每小时约 96 个 GET。真正的修法是让探测只由「配置页真的在看」触发（`/status?probe=1`），要同时改客户端与路由，属另一件事。
+- 界面尚未显示 `answer`（数据已进 `/status`，前端未画）。要看它得先重建客户端分片（`npm run build:client`），本轮不碰前端以免扩大范围。
+
+**改动文件**：`lib/probe-steps.js`（新增）、`lib/trial-cache.js`（新增）、`lib/free-probe.js`（只留编排）、`lib/index.js`（改用 trial-cache、`refreshProbes` 缩到 36 行）、`lib/free-candidates.js`（摘要透出 `answer`）、`test/free-probe.test.js`（+7）、`test/trial-verdict-cache.test.js`（改写 +2）、`test/probe-body-parity.test.js`（改写 +1）、`test/free-candidates-route.test.js`（桩补 `answers.ready`）、`README.md`、`README.zh.md`、`config.example.yml`、`DECISIONS.md`。
+
 
 ## DEC-116 旧版本已无用户，删掉整层旧文件名/旧目录兼容（取代 DEC-115 的白名单第 1 类）（2026-12-09）
 

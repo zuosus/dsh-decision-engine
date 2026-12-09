@@ -55,11 +55,11 @@ Whenever you open the config page (and when you press "Refetch"), the plugin mea
 |---|---|---|
 | `ping` | `GET` the base URL | the link is up (a 401 still counts) |
 | `models` | `GET {origin}/v1/models` | the key matches the address |
-| `trial` | one minimal decision question | this channel actually returns verdicts |
+| `trial` | one decision question with a determinate answer, **read back** | this channel actually returns verdicts (needs a well-formed answer, not just HTTP 2xx) |
 
 A deeper step always outranks a shallower one — a channel that answered a real question at 800 ms beats one that only pinged at 20 ms — and within the same step the lower latency wins. The fastest channel is used by default. Only the few fastest channels get the `trial` step (three by default), so opening the panel does not fire eight real decision requests.
 
-`trial` results are cached per channel for 30 minutes: a channel whose address, model and key have not changed is not re-asked, so the rounds in between only `ping` — the cached verdict keeps its step.
+`trial` results are cached per channel for 30 minutes: a channel whose address, model and key have not changed is not re-asked, so the rounds in between only `ping` — the cached verdict keeps its step while the latency shown is always the fresh one.
 
 The free-model section lists every channel with its measured latency and lets you pin one manually. A pin always wins over the measurement — "which is faster" is a network fact, but "which I want" is your call. If a pinned channel is no longer issued, the plugin falls back to the fastest one and says so in the UI rather than silently ignoring your choice.
 

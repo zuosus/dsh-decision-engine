@@ -110,7 +110,12 @@ function setup(options = {}) {
       status: 200,
       headers: { get: () => undefined },
       async json() {
-        return { answers: { risk: { type: "noul", noul: 0.1 } }, model: "free-model" };
+        // trial 探针现在会读 `answers.ready`（DEC-117）：缺了它，任何通道都
+        // 只能到 models 档。决策点自己的题（risk 等）与探测无关。
+        return {
+          answers: { ready: { type: "noul", noul: 0.91 }, risk: { type: "noul", noul: 0.1 } },
+          model: "free-model",
+        };
       },
       async text() {
         return "{}";

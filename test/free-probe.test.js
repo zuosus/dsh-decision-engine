@@ -31,9 +31,23 @@ function candidate(over = {}) {
   };
 }
 
-/** 假响应。 */
-function response(status) {
-  return { status, ok: status >= 200 && status < 300 };
+/**
+ * 假响应。
+ *
+ * `body` 默认是一份**合法的决策答案**：trial 档现在要读回答案的形状，
+ * 只给状态码不再算「这条通道能给出裁决」（见 DEC-117）。
+ */
+function response(status, body = { answers: { ready: { type: "noul", noul: 0.93 } } }) {
+  return {
+    status,
+    ok: status >= 200 && status < 300,
+    async json() {
+      return body;
+    },
+    async text() {
+      return JSON.stringify(body);
+    },
+  };
 }
 
 /**
@@ -252,4 +266,82 @@ test("probeAll：深探测退化成 failed 时不盖掉已测通的 ping", async
 test("默认 trial 预算是有界的（不会一次打满所有通道）", () => {
   assert.ok(Number.isInteger(DEFAULT_TRIAL_BUDGET));
   assert.ok(DEFAULT_TRIAL_BUDGET >= 1 && DEFAULT_TRIAL_BUDGET <= 5);
+});
+
+// --------------------------------------- trial 必须读到答案，而不只是状态码
+
+/** 三档都通、只有 trial 的响应体不同的桩。 */
+function trialStub(body) {
+  return stubFetch({
+    "GET https://one.example.com/v1": 200,
+    "GET https://one.example.com/v1/models": 200,
+    "POST https://one.example.com/v1/systemone": () => response(200, body),
+  });
+}
+
+test("trial 成功必须读到合法 noul 答案：答案值写进结果，供界面显示", async () => {
+  const { impl } = trialStub({ answers: { ready: { type: "noul", noul: 0.93 } } });
+  const result = await probeCandidate(candidate(), { fetchImpl: impl, now: steppedClock(10) });
+  assert.equal(result.tier, "trial");
+  assert.equal(result.answer, 0.93, "答案应当被读出来，而不是丢弃");
+});
+
+test("2xx 但没有 answers：不算 trial（端点活着，但没给出裁决）", async () => {
+  const { impl } = trialStub({});
+  const result = await probeCandidate(candidate(), { fetchImpl: impl, now: steppedClock(10) });
+  assert.equal(result.tier, "models");
+  assert.match(result.error, /答案/);
+});
+
+test("answers 是空对象：同样不算 trial（这正是旧实现漏掉的那类「200 壳子」）", async () => {
+  const { impl } = trialStub({ answers: {} });
+  const result = await probeCandidate(candidate(), { fetchImpl: impl, now: steppedClock(10) });
+  assert.equal(result.tier, "models");
+});
+
+test("答案题型不对（拿 choice 冒充 noul）：不算 trial", async () => {
+  const { impl } = trialStub({ answers: { ready: { type: "choice", choice: "true", confidence: 0.9 } } });
+  const result = await probeCandidate(candidate(), { fetchImpl: impl, now: steppedClock(10) });
+  assert.equal(result.tier, "models");
+});
+
+test("noul 越界（1.4）或非数值：不算 trial，不夹取", async () => {
+  for (const bad of [1.4, -0.1, Number.NaN, "0.9"]) {
+    const { impl } = trialStub({ answers: { ready: { type: "noul", noul: bad } } });
+    const result = await probeCandidate(candidate(), { fetchImpl: impl, now: steppedClock(10) });
+    assert.equal(result.tier, "models", `noul=${String(bad)} 应判为不可读`);
+  }
+});
+
+test("响应体不是 JSON（HTML 错误页）：不抛错，退到 models 档", async () => {
+  const { impl } = stubFetch({
+    "GET https://one.example.com/v1": 200,
+    "GET https://one.example.com/v1/models": 200,
+    "POST https://one.example.com/v1/systemone": () => ({
+      status: 200,
+      ok: true,
+      async json() {
+        throw new SyntaxError("Unexpected token <");
+      },
+    }),
+  });
+  const result = await probeCandidate(candidate(), { fetchImpl: impl, now: steppedClock(10) });
+  assert.equal(result.tier, "models");
+  assert.match(result.error, /答案/);
+});
+
+test("只有 JSON 没有 text() 的桩也能存活（不因读错方法而抛错）", async () => {
+  const { impl } = stubFetch({
+    "GET https://one.example.com/v1": 200,
+    "GET https://one.example.com/v1/models": 200,
+    "POST https://one.example.com/v1/systemone": () => ({
+      status: 200,
+      ok: true,
+      async json() {
+        return { answers: { ready: { type: "noul", noul: 0.7 } } };
+      },
+    }),
+  });
+  const result = await probeCandidate(candidate(), { fetchImpl: impl, now: steppedClock(10) });
+  assert.equal(result.tier, "trial");
 });

@@ -16,15 +16,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { DEFAULT_TRIAL_BUDGET, PROBE_TTL_MS, probeAll } from "../lib/free-probe.js";
 import {
-  DEFAULT_TRIAL_BUDGET,
-  PROBE_TTL_MS,
   TRIAL_TTL_MS,
   mergeTrialVerdicts,
-  probeAll,
+  recordVerdicts,
   shouldTrial,
   trialFingerprint,
-} from "../lib/free-probe.js";
+} from "../lib/trial-cache.js";
 
 /** 一条候选通道。 */
 function candidate(over = {}) {
@@ -70,12 +69,13 @@ test("shouldTrial：没测过就测，TTL 内不重复，过期再测", () => {
   );
 });
 
-test("mergeTrialVerdicts：只做 ping 的一轮里，缓存结论把档位补回去", () => {
+test("mergeTrialVerdicts：只做 ping 的一轮里，缓存结论补档位、但延迟必须是本轮的", () => {
   const c = candidate();
   const probes = { c1: { tier: "ping", latencyMs: 12, status: 200, error: "" } };
   const merged = mergeTrialVerdicts(probes, [c], { [trialFingerprint(c)]: verdict() });
   assert.equal(merged.c1.tier, "trial", "已证明能裁决的通道不该在两轮之间掉回 ping");
-  assert.equal(merged.c1.latencyMs, 300, "补回的档位要带它自己的延迟（单位与档位一致）");
+  assert.equal(merged.c1.latencyMs, 12, "延迟必须是刚测到的数字，不能显示半小时前的 300ms");
+  assert.equal(merged.c1.cachedAt, 1_000, "档位来自缓存时要能说出它是什么时候判断的");
 });
 
 test("mergeTrialVerdicts：本轮 failed 不被缓存结论盖掉（通道此刻就是不通）", () => {
@@ -111,7 +111,8 @@ test("probeAll 的 trialIds：只有点名要测的通道才做深探测", async
     return {
       ok: true,
       status: 200,
-      json: async () => ({ data: [] }),
+      // trial 现在要读回答案：只给 {data:[]} 会被判成「端点活着但不给裁决」。
+      json: async () => ({ data: [], answers: { ready: { type: "noul", noul: 0.88 } } }),
       text: async () => "{}",
     };
   };
@@ -127,4 +128,22 @@ test("probeAll 的 trialIds：只有点名要测的通道才做深探测", async
   assert.ok(posted[0].startsWith("https://c1.example.com"), "被点名的应是 a");
   assert.equal(result.a.tier, "trial");
   assert.equal(result.b.tier, "ping", "没被点名的通道只做 ping");
+});
+test("recordVerdicts：只有真走到深探测的通道才刷新时间戳", () => {
+  const c = candidate();
+  const old = verdict({ at: 1_000 });
+  const probes = { c1: { tier: "models", latencyMs: 40, status: 200, error: "trial HTTP 400" } };
+  const next = recordVerdicts(probes, [c], ["c1"], { [trialFingerprint(c)]: old }, 9_000);
+  assert.equal(next[trialFingerprint(c)].at, 9_000, "深探测过就应刷新时间戳");
+  assert.equal(next[trialFingerprint(c)].tier, "models", "失败的深探测也要记住，否则每轮重测");
+
+  const untouched = recordVerdicts(probes, [c], [], { [trialFingerprint(c)]: old }, 9_000);
+  assert.equal(untouched[trialFingerprint(c)].at, 1_000, "没点名的通道保留原结论");
+});
+
+test("recordVerdicts：不同指纹的旧结论被丢弃（服务端换 key 后不残留）", () => {
+  const rotated = candidate({ key: "sk-rotated" });
+  const old = { [trialFingerprint(candidate())]: verdict() };
+  const next = recordVerdicts({}, [rotated], [], old, 9_000);
+  assert.deepEqual(next, {}, "指纹对不上的结论不得沿用");
 });

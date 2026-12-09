@@ -55,13 +55,22 @@ function recorder() {
   return { posts, fetchImpl };
 }
 
-/** 真实决策路径对这一目标会发出的请求体。 */
+/** 真实决策路径对这一目标会发出的请求体（题面见 probe-steps.js 的 TRIAL_QUESTIONS）。 */
 function expectedBody(model = MODEL) {
   return buildRequestBody(
     { model, protocol: "systemone", supportsThinkMode: true },
     {
       state: { probe: true },
-      questions: { alive: { type: "noul", instructions: "Is this request well formed?" } },
+      questions: {
+        ready: {
+          type: "noul",
+          instructions: "The request body contains a non-empty questions object.",
+          criteria: {
+            true: "The request body has a questions object with at least one question.",
+            false: "The request body has no questions object, or the object is empty.",
+          },
+        },
+      },
       thinkMode: "never",
     },
   );
@@ -80,19 +89,30 @@ test("trial 探针体必须由 buildRequestBody 构造：与真实决策请求�
   assert.deepEqual(posts[0].body, expected, "探测体与实跑体必须完全一致");
 });
 
-test("探针的 noul 题必须带 criteria（端砚等端点缺了回 400，也是模型判「不良构」的原因）", async () => {
+test("探针的 noul 题带**自己的** criteria，而不是构造器的通用兜底", async () => {
   const { posts, fetchImpl } = recorder();
   await probeCandidate(candidate(), {
     fetchImpl,
     headers: () => ({}),
     now: () => 0,
   });
-  const question = posts[0].body.questions.alive;
+  const question = posts[0].body.questions.ready;
   assert.equal(question.type, "noul");
-  assert.deepEqual(question.criteria, {
+  // 通用兜底（"The stated condition is true."）是给「懒得写 criteria」的决策点用的；
+  // 探测题要自己说清判据，否则模型照通用句子答，答案不可解读（DEC-117）。
+  assert.notDeepEqual(question.criteria, {
     true: "The stated condition is true.",
     false: "The stated condition is false.",
   });
+  assert.equal(typeof question.criteria.true, "string");
+  assert.equal(typeof question.criteria.false, "string");
+});
+
+test("探针题必须是一句答案确定的陈述，不能是反问", () => {
+  const body = expectedBody();
+  const instructions = body.questions.ready.instructions;
+  assert.equal(/\?\s*$/.test(instructions), false, `题面不得是反问：${instructions}`);
+  assert.match(instructions, /^The request body/, "应是一句关于请求体的事实陈述");
 });
 
 test("三种 endpointStyle 的探测体一致：协议都是 systemone，只有路径不同", async () => {
@@ -111,15 +131,25 @@ test("三种 endpointStyle 的探测体一致：协议都是 systemone，只有�
   assert.deepEqual(bodies[2], bodies[0]);
 });
 
-test("静态守卫：free-probe 里不得再出现第二份线协议实现", () => {
-  const source = readFileSync(new URL("../lib/free-probe.js", import.meta.url), "utf8");
+test("静态守卫：探测侧不得再出现第二份线协议实现", () => {
   // 判据不是「有没有提到字段名」（注释里提一句很正常），而是「有没有第二处
-  // 手拼序列化」：手写请求体必然要自己 `JSON.stringify` 一次。全文件只允许
-  // 一处，且它必须直接包住 buildDecisionBody 的结果。
-  const stringifies = source.match(/JSON\.stringify\(/g) ?? [];
-  assert.equal(stringifies.length, 1, "只应有一处 JSON.stringify：包住 buildDecisionBody 的结果");
+  // 手拼序列化」：手写请求体会自己 `JSON.stringify` 一次，并且要自己写
+  // `think_mode` 字段名。两处都只允许零 / 一次，且那一次必须包住构造器。
+  const files = ["../lib/free-probe.js", "../lib/probe-steps.js"];
+  let stringifies = 0;
+  for (const file of files) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.equal(
+      source.includes("think_mode"),
+      false,
+      `${file} 不得手写 think_mode：请求体只能来自 wire-protocol.buildDecisionBody`,
+    );
+    stringifies += (source.match(/JSON\.stringify\(/g) ?? []).length;
+  }
+  assert.equal(stringifies, 1, "探测侧只应有一处 JSON.stringify：包住 buildDecisionBody 的结果");
+  const steps = readFileSync(new URL("../lib/probe-steps.js", import.meta.url), "utf8");
   assert.match(
-    source,
+    steps,
     /JSON\.stringify\(\s*buildDecisionBody\(/,
     "唯一那处序列化必须包住 buildDecisionBody，而不是自拼对象",
   );
