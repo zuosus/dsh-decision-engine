@@ -4,18 +4,13 @@
 #   mkdir -p ~/.dsh/plugins/dsh-decision-engine
 #   cp config.example.yml ~/.dsh/plugins/dsh-decision-engine/config.yml
 #
-# 文件名是 config.yml：本插件早已不是「只服务一家决策服务」的插件，
+# 文件名是 config.yml：本插件不是「只服务一家决策服务」的插件，
 # 而是任意决策服务（system one / systemone / 硅基流动 / custom）的决策层，
-# 名字里再挂某个服务商只会误导。旧名 startlux.yml 仍会被自动读取并迁移，
-# 升级不需要重新填 key。
+# 名字里再挂某个服务商只会误导。旧文件名不做兼容（旧版本已无用户）。
 #
 # 插件按以下顺序找配置，取第一个存在的：
 #   ~/.dsh/plugins/dsh-decision-engine/config.yml  （首选位置）
-#   ~/.dsh/plugins/dsh-decision-engine/startlux.yml（旧名，首次启动自动改名）
-#   ~/.dsh/dsh-decision-engine/config.yml          （上一代地址；首次启动整目录搬到 plugins/ 下）
-#   ~/.dsh/dsh-startlux-decision/startlux.yml      （上一代数据目录；自动拷到新目录）
-#   ~/.dsh/plugins/dsh-startlux-decision/startlux.yml
-#   ~/.dsh/plugins/dsh-startlux-guard/startlux.yml
+#   ~/.dsh/dsh-decision-engine/config.yml          （旧地址；首次启动整目录搬到 plugins/ 下）
 #
 # 数据目录（插件自动读取）：
 #   <上述目录>/config.yml          配置

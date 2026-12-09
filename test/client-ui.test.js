@@ -1380,7 +1380,7 @@ function statsWith(over) {
     rows: [
       {
         provider: "systemone",
-        model: "startlux-decision-v1.1-27b-autothink",
+        model: "legacy-decision-v1.1-27b-autothink",
         requests: 8,
         cached: 4,
         inputTokens: 16000,

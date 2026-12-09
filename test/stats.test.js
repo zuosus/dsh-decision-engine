@@ -53,7 +53,7 @@ const rec = (over = {}) =>
   buildRecord({
     ts: "2026-10-20T10:00:00.000Z",
     provider: "systemone",
-    model: "startlux-decision-v1.1-27b-autothink",
+    model: "legacy-decision-v1.1-27b-autothink",
     point: "authorize",
     mode: "observe",
     action: "delegate",
@@ -583,7 +583,7 @@ test("回填：从旧遥测推算历史统计，并标明是推算值", async ()
         JSON.stringify({
           ts: "2026-10-27T10:00:00.000Z",
           point: "authorize",
-          model: "startlux-decision-v1.1-27b-autothink",
+          model: "legacy-decision-v1.1-27b-autothink",
           action: "delegate",
           latencyMs: 640,
           inputTokens: 2000,
@@ -604,7 +604,7 @@ test("回填：从旧遥测推算历史统计，并标明是推算值", async ()
     assert.equal(records.length, 2, "降级记录也要回填（否则历史降级凭空消失）");
     assert.equal(records[0].estimated, true);
     assert.equal(records[0].provider, "unknown", "已移除预设的模型不再反推出 provider");
-    assert.equal(records[0].model, "startlux-decision-v1.1-27b-autothink");
+    assert.equal(records[0].model, "legacy-decision-v1.1-27b-autothink");
     assert.equal(records[0].inputTokens, 2000);
     assert.equal(records[0].durationMs, 640);
     assert.equal(records[0].outputTokens, 0, "老遥测没有 output token");
@@ -818,7 +818,7 @@ test("回填：缓存命中记的是「省下的一次请求」，不是实际�
       JSON.stringify({
         ts: "2026-10-27T10:00:00.000Z",
         point: "authorize",
-        model: "startlux-decision-v1.1-27b-autothink",
+        model: "legacy-decision-v1.1-27b-autothink",
         action: "delegate",
         latencyMs: 0,
         cached: true,
@@ -1104,7 +1104,7 @@ test("迁移：已经有 mode 的记录不被覆盖", async () => {
 // ------------------------------------------- 老遥测按模型名反推 provider
 
 test("inferLegacyProvider：Kev/SemIf→硅基流动，其余 unknown", () => {
-  assert.equal(inferLegacyProvider("startlux-decision-v1.1-27b-autothink"), "unknown");
+  assert.equal(inferLegacyProvider("legacy-decision-v1.1-27b-autothink"), "unknown");
   assert.equal(inferLegacyProvider("DECISION_ENGINE-XYZ"), "unknown");
   assert.equal(inferLegacyProvider("Kev-4B"), "siliconflow");
   assert.equal(inferLegacyProvider("kev-4b"), "siliconflow", "大小写不敏感");
@@ -1120,7 +1120,7 @@ test("回填：未知模型保持 unknown，已知模型可反推 provider", asy
     await writeFile(
       join(dir, "telemetry.jsonl"),
       [
-        JSON.stringify({ ts: "2026-10-27T10:00:00.000Z", point: "authorize", model: "startlux-decision-v1.1-27b-autothink", action: "delegate", latencyMs: 640, inputTokens: 2000 }),
+        JSON.stringify({ ts: "2026-10-27T10:00:00.000Z", point: "authorize", model: "legacy-decision-v1.1-27b-autothink", action: "delegate", latencyMs: 640, inputTokens: 2000 }),
         JSON.stringify({ ts: "2026-10-27T10:01:00.000Z", point: "authorize", model: "Kev-4B", action: "delegate", latencyMs: 471, inputTokens: 2201 }),
         JSON.stringify({ ts: "2026-10-27T10:02:00.000Z", point: "authorize", model: "gpt-4o", action: "delegate", latencyMs: 500, inputTokens: 2000 }),
       ].join("\n"),
@@ -1142,7 +1142,7 @@ test("迁移：把已落盘的 estimated 记录按模型名补回 provider（只
       join(dir, "stats.jsonl"),
       [
         // 历史回填记录：未知模型保持 unknown。
-        JSON.stringify({ ts: "2026-10-23T06:30:46.613Z", provider: "unknown", model: "startlux-decision-v1.1-27b-autothink", point: "authorize", action: "delegate", inputTokens: 2565, outputTokens: 0, durationMs: 640, baseInputTokens: 2565, baseOutputTokens: 0, baseDurationMs: 640, inputSource: "api", outputSource: "unknown", estimated: true }),
+        JSON.stringify({ ts: "2026-10-23T06:30:46.613Z", provider: "unknown", model: "legacy-decision-v1.1-27b-autothink", point: "authorize", action: "delegate", inputTokens: 2565, outputTokens: 0, durationMs: 640, baseInputTokens: 2565, baseOutputTokens: 0, baseDurationMs: 640, inputSource: "api", outputSource: "unknown", estimated: true }),
         // 历史回填记录：Kev → siliconflow。
         JSON.stringify({ ts: "2026-10-23T06:30:47.166Z", provider: "unknown", model: "Kev-4B", point: "authorize", action: "delegate", inputTokens: 2201, outputTokens: 0, durationMs: 471, baseInputTokens: 2201, baseOutputTokens: 0, baseDurationMs: 471, inputSource: "api", outputSource: "unknown", estimated: true }),
         // 历史回填记录：匹配不上 → 保持 unknown。
@@ -1214,7 +1214,7 @@ test("providerOfTelemetryEntry：按可靠度取 provider（字段→extra→end
     "siliconflow",
   );
   // 4. 老遥测最后的手段：按仍受支持的模型名反推。
-  assert.equal(providerOfTelemetryEntry({}, "startlux-decision-v1.1-27b-autothink"), "unknown");
+  assert.equal(providerOfTelemetryEntry({}, "legacy-decision-v1.1-27b-autothink"), "unknown");
   assert.equal(providerOfTelemetryEntry({ provider: "removed-provider" }, "unknown"), "unknown");
   // 全无线索 → unknown（绝不猜）。
   assert.equal(providerOfTelemetryEntry({}, "unknown"), "unknown");
@@ -1364,7 +1364,7 @@ test("迁移：老回填行的 point=unknown 按时间戳与遥测对上后补�
     await writeFile(
       join(dir, "stats.jsonl"),
       [
-        JSON.stringify({ ts: "2026-10-23T06:30:46.613Z", provider: "systemone", model: "startlux-decision-v1.1-27b-autothink", point: "unknown", action: "delegate", detail: "delegate", inputTokens: 2000, outputTokens: 0, durationMs: 640, baseInputTokens: 2000, baseOutputTokens: 0, baseDurationMs: 640, inputSource: "api", outputSource: "unknown", estimated: true }),
+        JSON.stringify({ ts: "2026-10-23T06:30:46.613Z", provider: "systemone", model: "legacy-decision-v1.1-27b-autothink", point: "unknown", action: "delegate", detail: "delegate", inputTokens: 2000, outputTokens: 0, durationMs: 640, baseInputTokens: 2000, baseOutputTokens: 0, baseDurationMs: 640, inputSource: "api", outputSource: "unknown", estimated: true }),
       ].join("\n"),
       "utf8",
     );

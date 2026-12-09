@@ -7,15 +7,15 @@
  * 界面上看到「StartLux 守卫」而仓库早就叫 dsh-decision-engine。靠人眼扫
  * 全仓必然漏，所以把边界钉成一条可执行的断言。
  *
- * 边界为什么是「白名单而不是全禁」：有三类字面量**必须**留着旧拼写，
- * 它们不是品牌，是与外界签过的契约，改了就静默失效：
+ * 边界为什么是「白名单而不是全禁」：只剩一类字面量**必须**留着旧拼写，
+ * 它不是品牌，是与外界签过的契约，改了会让模型下拉静默清空：
  *
- *   1. `startlux.yml` / `dsh-startlux-*`：老用户磁盘上真实存在的文件名与目录名。
- *      改掉 = 升级后读不到配置，用户唯一感知是「我的 API key 没了」。
- *   2. `StartLux Decision` / `StartLux SystemOne`：第三方网关在
- *      `supported_endpoint_types` 里回给我们的类型字符串，是对方的协议常量。
- *   3. `startlux-decision-v1.1-27b-autothink`：服务商真实模型 id，写在文档和
- *      遥测样例里；改名会让文档描述一个不存在的模型。
+ *   `StartLux Decision` / `StartLux SystemOne` —— 第三方网关在
+ *   `supported_endpoint_types` 里回给我们的端点类型字符串，是对方的协议
+ *   常量，参与 `/models` 的过滤判定（见 `lib/index.js` 的 `decisionTypes`）。
+ *
+ * 旧文件名（`startlux.yml`）与旧数据目录（`dsh-startlux-*`）**已不在白名单**：
+ * 旧版本已无用户，那套兼容层整段删掉了（DEC-116），现在开始禁止它们出现。
  *
  * 新增白名单条目必须能说清「这是谁的契约」——否则就是漏改。
  *
@@ -35,16 +35,9 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
  * 顺序无关；匹配区分大小写。
  */
 const CONTRACT_LITERALS = [
-  // 老用户磁盘上的真实文件名 / 目录名
-  "startlux.yml",
-  "dsh-startlux-decision",
-  "dsh-startlux-guard",
   // 第三方网关声明的端点类型字符串
   "StartLux Decision",
   "StartLux SystemOne",
-  // 服务商真实模型 id（含日志里被截断的写法）
-  "startlux-decision-v1.1-27b-autothink",
-  "startlux-decision-27b",
 ];
 
 /** 不参与扫描：第三方依赖、git 元数据、append-only 历史日志。 */

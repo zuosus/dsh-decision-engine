@@ -42,21 +42,15 @@ import { resolveDshHome } from "../lib/home-paths.js";
  * @returns 已合并的配置对象。
  */
 function loadConfig() {
-  // 顺序与插件保持一致：新名字在前，旧名字只做回退（升级后旧文件可能还在）。
+  // 顺序与插件保持一致：新位置在前，旧地址只在目录迁移失败时命中。
   // 家目录交给 home-paths.js 解析，与插件本体完全同一套规则
   // （否则脚本可能去 ~/.dsh 找、而插件实际读的是 $DSH_HOME）。
   const home = resolveDshHome();
   const candidates = [
     join(home, "plugins", "dsh-decision-engine", "config.yml"),
-    join(home, "plugins", "dsh-decision-engine", "startlux.yml"),
-    // 上一代地址（家目录根部）：整目录迁移失败时的回退位置，与插件本体一致。
+    // 旧地址（家目录根部）：整目录迁移失败时的回退位置，与插件本体一致。
     join(home, "dsh-decision-engine", "config.yml"),
-    join(home, "dsh-decision-engine", "startlux.yml"),
-    join(home, "dsh-startlux-decision", "startlux.yml"),
-    join(home, "plugins", "dsh-startlux-decision", "startlux.yml"),
-    join(home, "plugins", "dsh-startlux-guard", "startlux.yml"),
     join(process.cwd(), "config.yml"),
-    join(process.cwd(), "startlux.yml"),
   ];
   const config = {};
   let raw;

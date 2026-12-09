@@ -2,6 +2,24 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-116 旧版本已无用户，删掉整层旧文件名/旧目录兼容（取代 DEC-115 的白名单第 1 类）（2026-12-09）
+
+**背景**：DEC-115 把 `startlux.yml`、`dsh-startlux-decision`、`dsh-startlux-guard` 留在白名单里，理由是「老用户磁盘上真实存在的文件名与目录名，改掉 = 升级后读不到配置」。用户随后确认**本机已无旧版本用户**。前提消失，结论就要跟着变——否则那三个字面量会以「历史契约」的名义永久留在代码里，而这正是 DEC-115 想消灭的东西。
+
+**决定**：不是把常量改个名了事（把 `dsh-startlux-decision` 改名成 `dsh-decision-engine` 只会和主目录撞车，或造出一个谁也不认识的目录名），而是**整层兼容删掉**：
+
+1. `lib/index.js`：删除 `LEGACY_CONFIG_FILE_NAMES`、`legacyConfigPaths()`、`migrateLegacyData()` 及其调用与启动日志分支。`resolveConfigPath()` / `resolveTelemetryDir()` / `hasAnyPriorConfig()` 从「候选五处以上」收缩到「新目录 + 家目录根部旧地址」两处——**目录结构迁移（`migratePluginDataDir`）保留**，它处理的是 `$DSH_HOME` 根 → `plugins/` 的搬家，与品牌无关，且迁移失败时仍需要回退读取。
+2. `scripts/migrate-profile.mjs` 整个删除：它存在的唯一目的就是把 `dsh-startlux-decision` 的 profile 行改写掉。同时从 `package.json` 的 `files` 白名单里移除。
+3. `test/config-rename.test.js`（4 个用例）整个删除：它测的就是被删掉的迁移。`test/fresh-install-default.test.js` 的两条旧路径用例合并重写为「家目录根部旧地址」一条；顺带修掉一个**一直没生效的用例**——原来那两条各自 seed 了 `dsh-decision-engine/config.yml` 与 `dsh-startlux-decision/startlux.yml`，前者与上一条用例的 seed 位置重复，等于没测到新位置。
+4. `scripts/verify-endpoint.mjs`、`config.example.yml`、`.gitignore` 同步去掉旧文件名。
+5. `test/providers.test.js` 里「旧目录名必须留在回退表」的断言**直接删掉，不改成反向断言**：在测试源码里写死那个旧字面量，本身就会让 `test/brand-rename.test.js` 的扫描命中。把「旧名字必须彻底消失」交给品牌守卫统一守，一条规则一个地方。
+
+**为什么不保留「改了名但没用」的兼容分支**：留着 `dsh-startlux-guard` 之类的读取路径，等于永久维护一条没人走的代码，而它每次都要在启动路径上 stat 三次。更糟的是它会让「配置到底从哪读的」永远说不清——DEC-115 的注释里已经承认这一点。
+
+**红→绿**：`test/brand-rename.test.js` 的契约白名单从 7 条收缩到 2 条（只剩 `StartLux Decision` / `StartLux SystemOne` 端点类型字符串），改完 4/4 绿，且全仓裸旧品牌归零（`DECISIONS.md` 历史条目除外）。全量 `node --test test/`：1191 项 / 1187 通过 / 4 失败，4 项仍是基线 `main` 上同样红的 `tokenhub` 预设缺失。用例总数 1196 → 1191（删 4 条迁移用例、合并 1 条）。
+
+**遗留（本次不修，已确认非本次引入）**：测试进程偶发挂起。`test/save-path.test.js` 8 个用例本身只跑 45ms，进程却要 1s–12s 才退出，且基线 `main` 上同样如此（实测 12.9s / 1.1s / 1.9s 抖动）。症状指向事件循环里有未释放的句柄——优先怀疑 `lib/index.js` `/models` 处理器里的 `AbortSignal.timeout(20000)`：它的定时器在 fetch 早已返回后仍然挂着。这一条与品牌无关，单独立项修。
+
 ## DEC-115 旧品牌 StartLux 退出代码与界面，只保留三份对外契约（2026-12-09）
 
 **背景**：仓库早已叫 `dsh-decision-engine`（改名两次：`dsh-startlux-guard` → `dsh-startlux-decision` → 现名），但旧品牌还散在 148 处：导出的类仍叫 `StartluxClient`、三个错误类和三个错误码是 `STARTLUX_*`、`package.json` 还挂着 `startlux` 关键词，最要紧的是**注册时写死的设置项标题还是「StartLux 守卫」/「StartLux Guard」**——`locale/zh.json`、`locale/en.json` 的 `meta.title` 早已是 `Decision Engine`，两处文案各说各话；宿主最终渲染哪一个本次没有实测，但让注册表里留着旧品牌本身就是错的。

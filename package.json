@@ -25,8 +25,7 @@
     "config.example.yml",
     "icon.svg",
     "locale",
-    "docs/assets",
-    "scripts/migrate-profile.mjs"
+    "docs/assets"
   ],
   "keywords": [
     "dsh-plugin",

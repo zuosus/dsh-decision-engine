@@ -6,7 +6,7 @@
  *   服务商            模型                          /v1/decisions      /v1/systemone
  *   ──────────────── ──────────────────────────── ────────────────── ──────────────────
  *   SiliconFlow      Kev-4B                        404 Not Found      200 ✅
- *     former default  startlux-decision-v1.1-27b-autothink 200 ✅          200 ✅
+ *     former default  上一代默认模型（已下线）          200 ✅          200 ✅
  *     former default  typesafe/jev-1.14             400 not served     400 not served
  *
  * 结论：

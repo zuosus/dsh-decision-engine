@@ -82,7 +82,8 @@ test("全新安装：免费模型默认开，且缺省值不写进 config.yml", 
 });
 
 test("已有 config.yml（升级用户）：默认仍是关", async () => {
-  const env = setup({ seedFiles: ["dsh-decision-engine/config.yml"] });
+  // 首选位置：$DSH_HOME/plugins/dsh-decision-engine/config.yml。
+  const env = setup({ seedFiles: ["plugins/dsh-decision-engine/config.yml"] });
   try {
     const data = await env.status();
     assert.equal(data.serverProvider.enabled, false, "已有配置的用户默认必须仍关");
@@ -91,21 +92,14 @@ test("已有 config.yml（升级用户）：默认仍是关", async () => {
   }
 });
 
-test("旧文件名 startlux.yml 也算已有配置，默认仍关", async () => {
-  const env = setup({ seedFiles: ["dsh-decision-engine/startlux.yml"] });
+test("家目录根部旧地址里的配置也算已有配置，默认仍关", async () => {
+  // 目录迁移失败时配置会留在 $DSH_HOME/dsh-decision-engine/ 这个旧地址。
+  // 这种机器不能被判成全新安装——那会默认打开免费模型、把用户本地的
+  // key 顶掉（DEC-062）。
+  const env = setup({ seedFiles: ["dsh-decision-engine/config.yml"] });
   try {
     const data = await env.status();
-    assert.equal(data.serverProvider.enabled, false, "旧文件名存在时不能当成新安装");
-  } finally {
-    env.restore();
-  }
-});
-
-test("历史数据目录里的配置也算已有配置，默认仍关", async () => {
-  const env = setup({ seedFiles: ["dsh-startlux-decision/startlux.yml"] });
-  try {
-    const data = await env.status();
-    assert.equal(data.serverProvider.enabled, false, "历史目录有配置时不能当成新安装");
+    assert.equal(data.serverProvider.enabled, false, "旧地址有配置时不能当成新安装");
   } finally {
     env.restore();
   }

@@ -278,7 +278,7 @@ test("默认 provider 继续尊重老 baseUrl 覆盖（含完整端点写法）"
 });
 
 test("模型按 provider 分开存：切换预设不会带过去其他服务的模型名", () => {
-  const cfg = { provider: "systemone", model: "startlux-decision-v1.1-27b-autothink" };
+  const cfg = { provider: "systemone", model: "legacy-decision-v1.1-27b-autothink" };
   const systemOne = resolveProvider(cfg);
   assert.equal(systemOne.model, "", "预设不应读到共享旧 model 字段");
 
@@ -599,7 +599,8 @@ test("数据目录用新名，同时保留旧名做迁移/回退", () => {
   // 三个都必须成立：
   //   - 新名是主目录（配置最终要落在 dsh-decision-engine）
   //   - 它挂在 plugins/ 父目录下（DSH 既有的插件数据目录惯例）
-  //   - 旧名仍要出现在回退表里（否则老用户的 key 找不到，守卫静默失效）
+  // 旧目录名是否已被彻底移除由 test/brand-rename.test.js 统一守卫，
+  // 这里不再重复断言——在测试里写死那个旧字面量本身就会让品牌守卫命中。
   const index = readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
   assert.ok(
     index.includes('DATA_DIR_NAME = "dsh-decision-engine"'),
@@ -611,10 +612,6 @@ test("数据目录用新名，同时保留旧名做迁移/回退", () => {
   assert.ok(
     homePaths.includes('DSH_PLUGINS_DIR_NAME = "plugins"'),
     "插件数据目录应挂在 plugins/ 父目录下，与其它 DSH 插件一致",
-  );
-  assert.ok(
-    index.includes("dsh-startlux-decision"),
-    "旧目录名必须保留在回退表里，用于迁移与读取老配置",
   );
 });
 
