@@ -465,3 +465,63 @@ test("点某条通道会发 PUT 并带上 freeModelCandidate（DEC-093 那个坑
     globalThis.fetch = original;
   }
 });
+
+// -------------------------------------- trial 答案要看得见（DEC-117 的前端那一半）
+
+/** 取某条通道的按钮（按 host 末段的可见文本认领）。 */
+function channelButton(row, host) {
+  return pressedButtons(row).find((node) => collectText(node).join("").includes(host)) ?? null;
+}
+
+test("trial 答案出现在通道的悬浮说明里：证明它不只是有状态码", async () => {
+  const { tree } = await render(
+    stateWithCandidates({
+      candidates: {
+        chosenId: "",
+        activeId: "fast",
+        chosenMissing: false,
+        chosen: false,
+        probedAt: Date.UTC(2026, 10, 3, 6, 30),
+        probing: false,
+        items: [
+          item({ id: "fast", baseUrl: "https://fast.example.com/v1", latencyMs: 120, answer: 0.91, fastest: true }),
+          item({ id: "slow", baseUrl: "https://slow.example.com/v1", latencyMs: 820 }),
+        ],
+      },
+    }),
+  );
+  const button = channelButton(rowOf(tree, "freeModelCandidate"), "fast.example.com");
+  assert.ok(button !== null, "找不到 fast 那条通道的按钮");
+  assert.match(String(button.props.title), /试答答案 0\.91/, `说明里应带答案：${button.props.title}`);
+  // 没有答案的通道不能凭空编一个数字出来。
+  const other = channelButton(rowOf(tree, "freeModelCandidate"), "slow.example.com");
+  assert.equal(/试答答案/.test(String(other.props.title)), false, "没有答案时不得显示答案行");
+});
+
+test("答案偏低时给出可见提醒（不能只藏在悬浮说明里）", async () => {
+  const { tree, text } = await render(
+    stateWithCandidates({
+      candidates: {
+        chosenId: "",
+        activeId: "fast",
+        chosenMissing: false,
+        chosen: false,
+        probedAt: Date.UTC(2026, 10, 3, 6, 30),
+        probing: false,
+        items: [
+          item({ id: "fast", baseUrl: "https://fast.example.com/v1", latencyMs: 120, answer: 0.12, fastest: true }),
+          item({ id: "slow", baseUrl: "https://slow.example.com/v1", latencyMs: 820, answer: 0.93 }),
+        ],
+      },
+    }),
+  );
+  const row = rowOf(tree, "freeModelCandidate");
+  const low = channelButton(row, "fast.example.com");
+  assert.ok(String(low.props.title).includes("试答答案偏低"), `说明里应指出偏低：${low.props.title}`);
+  assert.ok(collectText(low).join("").includes("⚠"), "偏低的通道按钮上应有可见标记");
+  // 摘要也要说一句：当前用的就是这条，用户不悬浮也该知道。
+  assert.ok(text.includes("试答答案偏低"), `摘要应提示偏低：\n${text.slice(0, 900)}`);
+  // 答案正常的通道不加标记。
+  const good = channelButton(row, "slow.example.com");
+  assert.equal(collectText(good).join("").includes("⚠"), false, "答案正常时不应出现警告标记");
+});
