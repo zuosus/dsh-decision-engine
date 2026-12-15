@@ -1,6 +1,29 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## ⛔️ DEC-122 任务档位模型组：点模型名选择，取代 checkbox（2026-12-16）
+
+**取代**: DEC-120 第 3 条（「按档独立的 checkbox 列表」）及第 6 条中与 checkbox 可访问名相关的部分。其余条款（目录来源、TTL 缓存、目录外路由保留、思考强度按档推导）继续有效。
+
+**背景**：DEC-120 把模型组从手填 textarea 改成宿主目录的 checkbox 列表。用户看了实际界面后明确要求：「不要用 checkbox 来选择模型，应用点击模型名称的方式，以及采用高亮/暗淡文字颜色的方式来选择模型和表示模型是否被选中。现在 checkbox 太丑了。」checkbox 的方框在这个高密度目录列表里视觉噪音大，而且「选中/未选」要靠一个小勾来辨认；用户想要的是直接点名字、靠文字本身的明暗一眼看出选没选。
+
+**决定**：
+
+1. **每个模型一个可点击的 `button`**（`40-config-page-task-tier.js` 的 `modelsChecklist`）：显示模型名、原始 id（与名称不同时）与该模型公布的思考强度，取代原来的 `label + input[type=checkbox]`。点一下即 `toggleRoute(tier, route)`，按当前是否已选做布尔翻转；离散动作立即 `scheduleSave({ draft: fresh }, true)` 落盘，与原来的 checkbox 一致。
+2. **选中态用文字高亮、未选态用文字暗淡表示**：按钮 `style.color` 选中取 `var(--dsw-alias-state-accent-primary, var(--dsw-alias-state-info-primary, #3b82f6))`、未选取 `var(--dsw-alias-fg-muted, rgba(128,128,128,0.7))`，`fontWeight` 选中 600 / 未选 400。没有任何 checkbox 或勾形图标。选中/未选的语义仍由 `aria-pressed` 承载，读屏器与自动化都能判读。
+3. **可访问名不变**：每个按钮用 `aria-label = item.label ?? item.route`（如 `Strong · Pro`），`title` 同值；不再需要 DEC-120 第 6 条为 checkbox 做的 `aria-label` 防覆盖处理（那条改动本身仍保留，普通控件仍挂行标签）。
+4. **其余全部沿用 DEC-120 / DEC-121**：目录来自宿主 `llm` 服务并经 `/status` 下发、60 秒 TTL 缓存；三档独立、同一模型可多档选中；目录外已保存路由保留并标出、可点它取消；思考强度只读、按档固定推导；参与模式与判定时机不变。文案从「勾选 / 已勾选」统一改为「点选 / 已选 / 取消选中」（中英词典同步）。
+
+**为什么**：
+
+- **为什么是 `button` 而不是给 `<span>` 挂 `onClick`**：`button` 自带键盘可达（Tab + Enter/Space）、`disabled` 与 `aria-pressed`，在共享 factory 的渲染里不必自己补键盘事件；测试也用 `node.type === "button"` 作稳定 locator。
+- **为什么文字色而不是背景色/边框高亮**：用户要的就是「高亮/暗淡文字颜色」；背景或边框会把这个原本安静的列表变成一片按钮块，密度一高反而更难扫。字号 12px、字重差（600 vs 400）作为第二信号，颜色不是唯一区分手段。
+- **为什么保留 `aria-pressed` 而不是只靠颜色**：颜色对色觉障碍用户不可靠，`aria-pressed` 让读屏器读到「已按下/未按下」，也让自动化测试不依赖具体色值就能断言选中态。
+
+**红→绿**：改写 `test/task-tier-ui.test.js` 的模型组用例（无 checkbox、4 个 `data-route` 按钮、`aria-pressed` 回显、选中/未选文字色不同、点击选中与取消提交新数组、三档独立、目录外路由、无目录提示、强度只读）。实现前 7 条红（找不到 checkbox/button）、实现后 11/11 绿；`i18n-coverage` 4/4（新增 5 条中英词条）。
+
+**改动文件**：`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client.js`（重建）、`test/task-tier-ui.test.js`、`README.md`、`README.zh.md`、`DECISIONS.md`。
+
 ## DEC-121 任务档位的思考强度改为按档固定推导，不再由用户选择（2026-12-16）
 
 **背景**：DEC-120 交付后用户报告设置页出现「以下路由当前不可用，已跳过：XXX（该模型不提供这个思考强度）」。根因是思考强度此前是**每档一个用户配置项**（`taskTier*Effort`）：用户要先知道每个模型公布了哪些 `reasoningEffort` id 才填得对，填错一条不会报错，只会让整条路由在运行时被静默跳过——用户配了模型，却看到「已跳过」，而且改起来无从下手。用户的要求很明确：**不允许用户选择（也不在 UI 上展示可选项），改成按档强制**——关键任务用最高强度、常规任务用默认强度、工具任务有 `off` / `low` 就用它、没有就跟随默认。
