@@ -1938,16 +1938,16 @@ function blockAt(at, label) {
 }
 
 // ===========================================================================
-// 配置页的五个 tab（原 DEC-051 分组升级为一级 tab）
+// 配置页的六个 tab（在 DEC-051 的五个配置 tab 之后新增「任务档位」，DEC-119）
 // ===========================================================================
 //
 // 原「配置」大 tab 里的四个可折叠分组现在是四个**一级 tab**，与「统计与对比」
-// 并排。这一组用例钉的是新的结构契约：
+// 并排；DEC-119 又新增了独立的「任务档位」tab。这一组用例钉的是结构契约：
 //
-//   - tab 栏恰好五个按钮，顺序固定：连接方式 / 守卫行为 / 记录与展示 /
-//     模型与统计 / 统计与对比；
+//   - tab 栏恰好六个按钮，顺序固定：连接方式 / 守卫行为 / 记录与展示 /
+//     任务档位 / 模型与统计 / 统计与对比；
 //   - 选中态只由 `aria-current="page"` 表达，点按钮走 setTab；
-//   - 四组正文都挂在树里，只有非当前组带 `hidden`（切 tab 不丢草稿）；
+//   - 五组正文都挂在树里，只有非当前组带 `hidden`（切 tab 不丢草稿）；
 //   - 每一组的内容仍归属正确的那一组（不是「页面上随便有这个字」）。
 
 /** 递归收集某个节点的全部后代文本。 */
@@ -1987,7 +1987,7 @@ function bodyOf(section) {
   return section;
 }
 
-/** tab 栏里的五个按钮。 */
+/** tab 栏里的按钮。 */
 function tabButtons(tree) {
   const bar = findNode(tree, (node) => node.props?.key === "tabs");
   assert.ok(bar !== undefined, "找不到 tab 栏");
@@ -1998,14 +1998,15 @@ const TAB_CONTRACT = [
   ["connection", "连接方式"],
   ["guard", "守卫行为"],
   ["record", "记录与展示"],
+  ["taskTier", "任务档位"],
   ["model", "模型与统计"],
   ["stats", "统计与对比"],
 ];
 
-test("配置页顶层是五个 tab：四组加统计，顺序与标题固定", async () => {
+test("配置页顶层是六个 tab：五组配置加统计（任务档位排在记录与展示之后、模型与统计之前）", async () => {
   const { tree } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
   const buttons = tabButtons(tree);
-  assert.equal(buttons.length, 5, `应有 5 个 tab，实际 ${buttons.length}`);
+  assert.equal(buttons.length, 6, `应有 6 个 tab，实际 ${buttons.length}`);
   buttons.forEach((button, index) => {
     const [id, label] = TAB_CONTRACT[index];
     assert.equal(button.props.key, id, `第 ${index + 1} 个 tab 的 key 应为 ${id}`);
@@ -2029,10 +2030,10 @@ test("tab 选中态只由 aria-current=page 表达，点击走 setTab", async ()
   }
 });
 
-test("默认只显示第一组（连接方式）：其余三组在树里但 hidden（切 tab 不丢草稿）", async () => {
+test("默认只显示第一组（连接方式）：其余四组在树里但 hidden（切 tab 不丢草稿）", async () => {
   const { tree } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
   const sections = sectionsOf(tree);
-  assert.equal(sections.length, 4, `应有 4 个配置分组正文，实际 ${sections.length}`);
+  assert.equal(sections.length, 5, `应有 5 个配置分组正文，实际 ${sections.length}`);
   for (const section of sections) {
     const id = section.props["data-section"];
     assert.equal(
@@ -2054,6 +2055,7 @@ test("每一项都归属正确的那一组（断言父子关系，不是「页�
     guard: ["启用守卫", "真正拦截", "人工审核比例", "决策模型参与点"],
     record: ["决策历史", "审批卡正文可读化"],
     model: ["思考模式", "匿名统计"],
+    taskTier: ["参与方式", "判定时机", "关键/攻坚任务 · 模型组", "常规任务 · 思考强度", "工具任务 · 模型组"],
   };
 
   for (const [id, labels] of Object.entries(EXPECTED)) {
@@ -2070,6 +2072,11 @@ test("每一项都归属正确的那一组（断言父子关系，不是「页�
     ["思考模式", "connection"],
     ["使用免费模型", "guard"],
     ["决策历史", "model"],
+    // 任务档位必须是独立 tab（DEC-119）：不得出现在守卫行为或模型与统计里。
+    ["任务档位", "guard"],
+    ["关键/攻坚任务 · 模型组", "guard"],
+    ["关键/攻坚任务 · 模型组", "model"],
+    ["思考模式", "taskTier"],
   ];
   for (const [label, wrongId] of CROSS) {
     const bodyText = textsOf(bodyOf(byId.get(wrongId))).join("\n");
@@ -2271,6 +2278,7 @@ const EXPECTED_TONE = {
   guard: "warn",
   record: "success",
   model: "neutral",
+  taskTier: "neutral",
 };
 
 test("每个分组带语义色调，四类颜色各不相同", async () => {

@@ -1,0 +1,510 @@
+/**
+ * 任务档位适配器测试（DEC-119）。
+ *
+ * 不起 DSH：用最小 ctx / session / agent 桩记录真实副作用（model.select 调用、
+ * reject 决定、消息重新入队），配真实 runner（spec 走 POINT_SPECS）。
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { mountTaskTierPoint, inspectTaskTierGroups } from "../lib/adapters/task-tier.js";
+import { POINT_SPECS } from "../lib/points/spec.js";
+
+const LLM_TABLE = {
+  "strong/pro": ["high", "max"],
+  "mid/std": ["low", "medium"],
+  "cheap/flash": ["off", "low"],
+};
+
+const LLM = {
+  listProviders: () => [{ id: "strong" }, { id: "mid" }, { id: "cheap" }],
+  async resolveModelInfo(provider, model) {
+    const efforts = LLM_TABLE[`${provider}/${model}`];
+    if (efforts === undefined) throw new Error(`unknown model ${provider}/${model}`);
+    return { reasoning: { efforts: efforts.map((id) => ({ id, name: id })) } };
+  },
+};
+
+const baseCfg = (over = {}) => ({
+  recentMessages: 0,
+  recentMessageChars: 240,
+  taskTierTiming: "turn",
+  taskTierCriticalModels: ["strong/pro"],
+  taskTierCriticalEffort: "high",
+  taskTierRegularModels: ["mid/std"],
+  taskTierRegularEffort: "",
+  taskTierToolModels: ["cheap/flash"],
+  taskTierToolEffort: "low",
+  ...over,
+});
+
+const choice = (value, confidence = 0.9) => ({
+  type: "choice",
+  choice: value,
+  confidence,
+  probabilities: {},
+});
+
+function makeRunner({ mode = "enforce", cfg = baseCfg(), answers } = {}) {
+  const calls = [];
+  const runner = {
+    participates: (id) => id === "taskTier" && mode !== "off",
+    enforces: (id) => id === "taskTier" && mode === "enforce",
+    async ask(id, input, meta) {
+      calls.push({ id, input, meta });
+      if (mode === "off") return { mode: "off", action: undefined };
+      const spec = POINT_SPECS[id];
+      const raw = typeof answers === "function" ? answers(input) : answers;
+      const parsed = spec.parse(raw ?? {});
+      const action = parsed === undefined ? undefined : spec.decide(parsed, cfg, input);
+      return { mode, action };
+    },
+  };
+  return { runner, calls };
+}
+
+function makeCtx(services = {}) {
+  const llm = Object.hasOwn(services, "llm") ? services.llm : LLM;
+  const hooks = new Map();
+  return {
+    logger: { info() {}, warn() {} },
+    on(name, listener, options) {
+      const list = hooks.get(name) ?? [];
+      list.push({ listener, options });
+      hooks.set(name, list);
+      return () => {};
+    },
+    get(name) {
+      return name === "llm" ? llm ?? undefined : undefined;
+    },
+    listener(name) {
+      return hooks.get(name)?.[0]?.listener;
+    },
+    optionsOf(name) {
+      return hooks.get(name)?.[0]?.options;
+    },
+  };
+}
+
+let seq = 0;
+function makeSession({ origin, events = [] } = {}) {
+  seq += 1;
+  return {
+    id: `session-${seq}`,
+    header: { cwd: "/tmp", ...(origin === undefined ? {} : { origin }) },
+    events,
+    surface: { nodes: [] },
+    snapshotEvents: () => events,
+    eventAt: (index) => events[index],
+  };
+}
+
+function makeAgent(session, over = {}) {
+  let release;
+  const gate = over.gateIdle === true ? new Promise((resolve) => { release = resolve; }) : null;
+  const selectCalls = [];
+  const followupCalls = [];
+  const spliceCalls = [];
+  const agent = {
+    session,
+    model: { select(selection) { selectCalls.push(selection); } },
+    followup(message) { followupCalls.push(message); },
+    inbox: { splice(target, start, deleteCount, inserted) { spliceCalls.push({ target, start, deleteCount, inserted }); return []; } },
+    whenIdle: over.noWhenIdle === true ? undefined : () => gate ?? Promise.resolve(),
+    selectCalls,
+    followupCalls,
+    spliceCalls,
+    releaseIdle() { release?.(); },
+  };
+  if (over.selectError === true) agent.model.select = () => { throw new Error("select boom"); };
+  return agent;
+}
+
+const userMessage = (id, text) => ({
+  id,
+  role: "user",
+  content: [{ type: "text", text }],
+  source: { kind: "user" },
+});
+
+const payloadOf = (agent, over = {}) => ({
+  agent,
+  turn: 1,
+  step: 1,
+  messages: [],
+  modelSelection: { provider: "mid", model: "std" },
+  ...over,
+});
+
+const nextEnter = (payload) => async () => ({ kind: "enter", messages: payload.messages });
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function deps(runner, cfg, telemetry = { noteAdapterError() {} }) {
+  return { runner, getConfig: () => cfg, digestRecent: () => "recent", telemetry };
+}
+
+test("enforce + turn：攻坚档 → select 新路由并 reject，idle 后原样重新入队；重入队后不再重问", async () => {
+  const cfg = baseCfg();
+  const { runner, calls } = makeRunner({ cfg, answers: () => ({ route: choice("r0") }) });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, deps(runner, cfg));
+  assert.deepEqual(ctx.optionsOf("agent/pre-step"), { prepend: true });
+  const session = makeSession();
+  const agent = makeAgent(session, { gateIdle: true });
+  const message = userMessage("m-1", "请帮我做架构重构");
+  const payload = payloadOf(agent, { messages: [message] });
+  const listener = ctx.listener("agent/pre-step");
+
+  const first = await listener(payload, nextEnter(payload));
+  assert.deepEqual(first, { kind: "reject" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].id, "taskTier");
+  assert.equal(calls[0].input.incoming, "请帮我做架构重构");
+  assert.equal(calls[0].input.timing, "turn");
+  assert.equal(calls[0].input.afterToolResult, false);
+  assert.deepEqual(calls[0].input.current, { provider: "mid", model: "std" });
+  assert.equal(agent.selectCalls.length, 1);
+  assert.deepEqual(agent.selectCalls[0], { provider: "strong", model: "pro", reasoningEffort: "high" });
+  assert.equal(agent.followupCalls.length, 0, "turn 收敛为 idle 之前不得重新入队");
+
+  agent.releaseIdle();
+  await tick();
+  assert.deepEqual(agent.followupCalls, [message], "必须重新入队同一个消息对象");
+
+  // 重入队后的 pre-step：同一消息 → 不重问，直接放行。
+  const secondPayload = payloadOf(agent, {
+    turn: 2,
+    messages: [message],
+    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "high" },
+  });
+  const second = await listener(secondPayload, nextEnter(secondPayload));
+  assert.deepEqual(second, { kind: "enter", messages: [message] });
+  assert.equal(calls.length, 1, "重入队的那一步不得再次询问决策模型");
+  assert.equal(agent.selectCalls.length, 1);
+});
+
+test("observe：会询问，但不 select、不 reject", async () => {
+  const cfg = baseCfg();
+  const { runner, calls } = makeRunner({ cfg, mode: "observe", answers: () => ({ route: choice("r0") }) });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, deps(runner, cfg));
+  const agent = makeAgent(makeSession());
+  const message = userMessage("m-1", "重构");
+  const payload = payloadOf(agent, { messages: [message] });
+  const result = await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
+  assert.deepEqual(result, { kind: "enter", messages: [message] });
+  assert.equal(calls.length, 1);
+  assert.equal(agent.selectCalls.length, 0);
+  assert.equal(agent.followupCalls.length, 0);
+});
+
+test("off：不询问、直接放行", async () => {
+  const cfg = baseCfg();
+  const { runner, calls } = makeRunner({ cfg, mode: "off" });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, deps(runner, cfg));
+  const agent = makeAgent(makeSession());
+  const payload = payloadOf(agent, { messages: [userMessage("m-1", "重构")] });
+  const result = await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
+  assert.equal(result.kind, "enter");
+  assert.equal(calls.length, 0);
+});
+
+test("三档都没配模型组 → 完全不问，直接放行", async () => {
+  const cfg = baseCfg({
+    taskTierCriticalModels: [],
+    taskTierRegularModels: [],
+    taskTierToolModels: [],
+  });
+  const { runner, calls } = makeRunner({ cfg, answers: () => ({ route: choice("r0") }) });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, deps(runner, cfg));
+  const agent = makeAgent(makeSession());
+  const payload = payloadOf(agent, { messages: [userMessage("m-1", "重构")] });
+  const result = await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
+  assert.equal(result.kind, "enter");
+  assert.equal(calls.length, 0);
+});
+
+test("候选只保留宿主可用且支持该档思考强度的路由", async () => {
+  const cfg = baseCfg({
+    taskTierCriticalModels: ["strong/pro", "ghost/model", "strong/missing"],
+    taskTierCriticalEffort: "low", // strong/pro 只公布 high/max，不支持 low
+    taskTierRegularModels: ["mid/std"],
+    taskTierRegularEffort: "",
+    taskTierToolModels: ["cheap/flash"],
+    taskTierToolEffort: "off",
+  });
+  const { runner, calls } = makeRunner({
+    cfg,
+    answers: () => ({ route: choice("r0") }),
+  });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, deps(runner, cfg));
+  const agent = makeAgent(makeSession());
+  const payload = payloadOf(agent, {
+    messages: [userMessage("m-1", "查一下")],
+    modelSelection: { provider: "strong", model: "pro" },
+  });
+  await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
+  assert.deepEqual(calls[0].input.candidates, [
+    { tier: "regular", provider: "mid", model: "std" },
+    { tier: "tool", provider: "cheap", model: "flash", effort: "off" },
+  ]);
+  // r0 落在 regular（critical 被过滤后从 regular 开始编号）
+  assert.deepEqual(agent.selectCalls[0], { provider: "mid", model: "std" });
+});
+
+test("没有任何可用路由 → 不问；宿主没有 llm 服务 → 也不问", async () => {
+  const cfg = baseCfg({ taskTierCriticalModels: ["ghost/model"], taskTierRegularModels: [], taskTierToolModels: [] });
+  const { runner, calls } = makeRunner({ cfg });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, deps(runner, cfg));
+  const agent = makeAgent(makeSession());
+  const payload = payloadOf(agent, { messages: [userMessage("m-1", "x")] });
+  await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
+  assert.equal(calls.length, 0);
+
+  const noLlmCtx = makeCtx({ llm: null });
+  const runner2 = makeRunner({ cfg: baseCfg() });
+  mountTaskTierPoint(noLlmCtx, deps(runner2.runner, baseCfg()));
+  const agent2 = makeAgent(makeSession());
+  const payload2 = payloadOf(agent2, { messages: [userMessage("m-2", "x")] });
+  await noLlmCtx.listener("agent/pre-step")(payload2, nextEnter(payload2));
+  assert.equal(runner2.calls.length, 0);
+});
+
+test("选中的路由与当前选择一致 → 不 select、不 reject", async () => {
+  const cfg = baseCfg();
+  const { runner, calls } = makeRunner({ cfg, answers: () => ({ route: choice("r0") }) });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, deps(runner, cfg));
+  const agent = makeAgent(makeSession());
+  const message = userMessage("m-1", "架构");
+  const payload = payloadOf(agent, {
+    messages: [message],
+    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "high" },
+  });
+  const result = await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
+  assert.equal(result.kind, "enter");
+  assert.equal(calls.length, 1);
+  assert.equal(agent.selectCalls.length, 0);
+  assert.equal(agent.followupCalls.length, 0);
+});
+
+test("turn：同一轮第 2 步不再判；下一轮新消息再判", async () => {
+  const cfg = baseCfg();
+  const { runner, calls } = makeRunner({
+    cfg,
+    answers: (input) => ({ route: choice(input.turn === 3 ? "r0" : "r2") }),
+  });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, deps(runner, cfg));
+  const listener = ctx.listener("agent/pre-step");
+  const session = makeSession();
+  const agent = makeAgent(session);
+  const message = userMessage("m-1", "跑个命令");
+  const first = payloadOf(agent, { messages: [message] });
+  assert.deepEqual(await listener(first, nextEnter(first)), { kind: "reject" });
+  await tick();
+  assert.deepEqual(agent.selectCalls[0], { provider: "cheap", model: "flash", reasoningEffort: "low" });
+  // 重入队第 1 步：跳过
+  const second = payloadOf(agent, {
+    turn: 2,
+    messages: [message],
+    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+  });
+  assert.equal((await listener(second, nextEnter(second))).kind, "enter");
+  assert.equal(calls.length, 1);
+  // 同轮第 2 步：跳过（turn 模式整轮沿用）
+  const third = payloadOf(agent, {
+    turn: 2,
+    step: 2,
+    messages: [],
+    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+  });
+  assert.equal((await listener(third, nextEnter(third))).kind, "enter");
+  assert.equal(calls.length, 1, "turn 模式第 2 步不得再问");
+  // 下一轮新消息：重新判
+  const fourth = payloadOf(agent, {
+    turn: 3,
+    messages: [userMessage("m-2", "帮我设计缓存")],
+    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+  });
+  assert.deepEqual(await listener(fourth, nextEnter(fourth)), { kind: "reject" });
+  await tick();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(agent.selectCalls[1], { provider: "strong", model: "pro", reasoningEffort: "high" });
+});
+
+test("step：首步切换并 reject；重入队首步不重问；第 2 步再判、只 select 不 reject", async () => {
+  const cfg = baseCfg({ taskTierTiming: "step" });
+  const answers = (input) => ({ route: choice(input.step === 1 ? "r0" : "r1") });
+  const { runner, calls } = makeRunner({ cfg, answers });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, deps(runner, cfg));
+  const listener = ctx.listener("agent/pre-step");
+  const agent = makeAgent(makeSession());
+  const message = userMessage("m-1", "先分析再改");
+  const first = payloadOf(agent, { messages: [message] });
+  assert.deepEqual(await listener(first, nextEnter(first)), { kind: "reject" });
+  await tick();
+  assert.deepEqual(agent.selectCalls[0], { provider: "strong", model: "pro", reasoningEffort: "high" });
+  // 重入队第 1 步：不重问
+  const second = payloadOf(agent, {
+    turn: 2,
+    messages: [message],
+    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "high" },
+  });
+  assert.equal((await listener(second, nextEnter(second))).kind, "enter");
+  assert.equal(calls.length, 1);
+  // 第 2 步：再判 → regular；select 但本步不 reject（下一步生效）
+  const third = payloadOf(agent, {
+    turn: 2,
+    step: 2,
+    messages: [],
+    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "high" },
+  });
+  const thirdResult = await listener(third, nextEnter(third));
+  assert.equal(thirdResult.kind, "enter");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(agent.selectCalls[1], { provider: "mid", model: "std" });
+});
+
+test("turn-tool：工具结果后的步骤只在已定档位以内选择（可降档，不可升档）", async () => {
+  const cfg = baseCfg({ taskTierTiming: "turn-tool" });
+  // 首步用 r2（工具档）：candidates 顺序 critical,regular,tool → r2 = tool；
+  // 后续步骤在降档候选（只剩 tool）里用 r0。
+  const answers = (input) => ({ route: choice(input.step === 1 ? "r2" : "r0") });
+  const { runner, calls } = makeRunner({ cfg, answers });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, deps(runner, cfg));
+  const listener = ctx.listener("agent/pre-step");
+  const session = makeSession();
+  const agent = makeAgent(session);
+  const message = userMessage("m-1", "执行这个脚本");
+  const first = payloadOf(agent, { messages: [message] });
+  assert.deepEqual(await listener(first, nextEnter(first)), { kind: "reject" });
+  await tick();
+  assert.deepEqual(agent.selectCalls[0], { provider: "cheap", model: "flash", reasoningEffort: "low" });
+  // 重入队第 1 步（跳过）
+  const second = payloadOf(agent, {
+    turn: 2,
+    messages: [message],
+    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+  });
+  await listener(second, nextEnter(second));
+  assert.equal(calls.length, 1);
+  // 第 2 步，上一条是工具结果 → 再判，但只给出 ≤ tool 档的候选
+  session.events.push({ type: "tool/result", data: {} });
+  const third = payloadOf(agent, {
+    turn: 2,
+    step: 2,
+    messages: [],
+    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+  });
+  const thirdResult = await listener(third, nextEnter(third));
+  assert.equal(thirdResult.kind, "enter");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].input.afterToolResult, true);
+  assert.deepEqual(calls[1].input.candidates, [
+    { tier: "tool", provider: "cheap", model: "flash", effort: "low" },
+  ]);
+  // 第 3 步，上一条不是工具结果（是用户消息）→ 不问
+  session.events.push({ type: "user/message", data: {} });
+  const fourth = payloadOf(agent, {
+    turn: 2,
+    step: 3,
+    messages: [],
+    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+  });
+  await listener(fourth, nextEnter(fourth));
+  assert.equal(calls.length, 2);
+});
+
+test("子代理会话（origin=subagent）不参与", async () => {
+  const cfg = baseCfg();
+  const { runner, calls } = makeRunner({ cfg, answers: () => ({ route: choice("r0") }) });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, deps(runner, cfg));
+  const agent = makeAgent(makeSession({ origin: "subagent" }));
+  const payload = payloadOf(agent, { messages: [userMessage("m-1", "子任务")] });
+  const result = await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
+  assert.equal(result.kind, "enter");
+  assert.equal(calls.length, 0);
+  assert.equal(agent.selectCalls.length, 0);
+});
+
+test("select 抛错 → 记录适配器异常并放行，不 reject", async () => {
+  const cfg = baseCfg();
+  const { runner } = makeRunner({ cfg, answers: () => ({ route: choice("r0") }) });
+  const ctx = makeCtx();
+  const errors = [];
+  const telemetry = { noteAdapterError(point, error) { errors.push({ point, message: error.message }); } };
+  mountTaskTierPoint(ctx, { ...deps(runner, cfg), telemetry });
+  const agent = makeAgent(makeSession(), { selectError: true });
+  const message = userMessage("m-1", "架构");
+  const payload = payloadOf(agent, { messages: [message] });
+  const result = await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
+  assert.equal(result.kind, "enter");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].point, "taskTier");
+  assert.equal(agent.followupCalls.length, 0);
+});
+
+test("决策调用抛错 → 记录适配器异常并放行", async () => {
+  const cfg = baseCfg();
+  const runner = {
+    participates: () => true,
+    enforces: () => true,
+    ask: async () => { throw new Error("endpoint down"); },
+  };
+  const ctx = makeCtx();
+  const errors = [];
+  mountTaskTierPoint(ctx, { ...deps(runner, cfg), telemetry: { noteAdapterError(point) { errors.push(point); } } });
+  const agent = makeAgent(makeSession());
+  const message = userMessage("m-1", "架构");
+  const payload = payloadOf(agent, { messages: [message] });
+  const result = await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
+  assert.equal(result.kind, "enter");
+  assert.deepEqual(errors, ["taskTier"]);
+});
+
+test("多消息批次：前缀回 next-step、最后一条 followup 唤醒", async () => {
+  const cfg = baseCfg();
+  const { runner } = makeRunner({ cfg, answers: () => ({ route: choice("r0") }) });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, deps(runner, cfg));
+  const agent = makeAgent(makeSession());
+  const first = userMessage("m-1", "第一部分");
+  const second = userMessage("m-2", "第二部分");
+  const payload = payloadOf(agent, { messages: [first, second] });
+  const result = await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
+  assert.deepEqual(result, { kind: "reject" });
+  await tick();
+  assert.deepEqual(agent.spliceCalls, [{ target: "next-step", start: 0, deleteCount: 0, inserted: [first] }]);
+  assert.deepEqual(agent.followupCalls, [second]);
+});
+
+test("inspectTaskTierGroups：列出各档 effort 选项与无效路由原因", async () => {
+  const cfg = baseCfg({
+    taskTierCriticalModels: ["strong/pro", "strong/pro", "ghost/model", "strong/missing"],
+    taskTierCriticalEffort: "low",
+    taskTierRegularModels: ["mid/std"],
+    taskTierToolModels: ["cheap/flash"],
+    taskTierToolEffort: "low",
+  });
+  const info = await inspectTaskTierGroups(makeCtx(), cfg);
+  assert.deepEqual(info.effortOptions.critical, ["high", "max"]);
+  assert.deepEqual(info.effortOptions.regular, ["low", "medium"]);
+  assert.deepEqual(info.effortOptions.tool, ["off", "low"]);
+  assert.deepEqual(info.invalidRoutes.critical, [
+    { route: "strong/pro", reason: "effort-unsupported" },
+    { route: "ghost/model", reason: "unknown-provider" },
+    { route: "strong/missing", reason: "unknown-model" },
+  ]);
+  assert.deepEqual(info.invalidRoutes.regular, []);
+  const noLlm = await inspectTaskTierGroups(makeCtx({ llm: null }), baseCfg());
+  assert.deepEqual(noLlm.invalidRoutes.critical, [{ route: "strong/pro", reason: "no-llm" }]);
+});

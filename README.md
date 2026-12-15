@@ -33,19 +33,39 @@ This plugin replaces that default. **On each spawn, the decision model picks the
 - **Effort follows the target model's published `efforts`.** If it publishes none, the field is omitted rather than guessed — a guessed id fails the child spawn outright.
 - **Explicit choice wins.** A `provider`/`model` passed in the delegation call, or set with `set_model`, outranks the automatic judgement.
 
-## 3. The rest of the harness's behaviour is decided the same way
+## 3. Task tiers: a model group and reasoning effort for each kind of task
 
-The same mechanism covers the harness's other judgements: model routing (mechanical steps downshift to a cheaper model), subtask delegation (continue inline, spawn a subagent, or form a team), context compaction (summarize, or just drop stale tool results), turn continuation, retrieval necessity, skill selection, and the COT translation gate.
+The decision model also classifies the current task and switches the session to the model group you assigned to that tier. There are three fixed tiers:
+
+| Tier | Work it covers | What you configure |
+|---|---|---|
+| **Critical / demanding** (`critical`) | architecture, hard debugging, critical edits, cross-file refactors | a model group + a reasoning effort |
+| **Routine** (`regular`) | everyday coding, edits, explanations and lookups | a model group + a reasoning effort |
+| **Tool / mechanical** (`tool`) | carrying out already-decided actions, formatting, mechanical reads/writes | a model group + a reasoning effort |
+
+A **model group** is a list of `provider/model` routes (one per line; model ids may themselves contain `/`). The decision model picks one route from the chosen tier's group as a `choice` over combined `r0`… options labelled `<category> — <provider>/<model>`, so category and route can never contradict each other. The **reasoning effort** belongs to the tier (a `reasoningEffort` id such as `low` / `medium` / `high` / `max`; leave it empty to follow the model's default). Routes that the host does not know, cannot resolve, or that do not offer the tier's effort are skipped and listed in the settings tab. The session is switched through `agent.model.select()`; when the first step of a turn needs a different selection, the plugin lets that empty step end, re-admits the same claimed message, and the new selection takes effect from step 1. If no tier has a usable route — or anything fails, times out or is malformed — nothing changes (fail-open).
+
+**When it judges** is your choice (`taskTierTiming`):
+
+- `turn` (default) — once at the start of each turn, kept for the whole turn
+- `step` — on every step (from step 2 on, the selection applies from the next step)
+- `turn-tool` — once per turn, plus after a tool result, and only allowed to move to a tier no higher than the turn's tier (downgrade only)
+
+The **Task tiers** tab in DSH Settings → Decision engine holds everything: participation mode (off / observe / enforce), timing, and the three model groups with their reasoning efforts. This point replaces the old single-target "model routing" point (`pointRoute` / `routeCheap*` / `routeMax*` / `routeRiskFloor`, removed).
+
+## 4. The rest of the harness's behaviour is decided the same way
+
+The same mechanism covers the harness's other judgements: subtask delegation (continue inline, spawn a subagent, or form a team), context compaction (summarize, or just drop stale tool results), turn continuation, retrieval necessity, skill selection, and the COT translation gate.
 
 Each decision point has its own three-state switch: off · observe · enforce. Only tool authorization is on out of the box (in observe, recording without blocking); the rest you turn on as you want them. Any error, timeout or malformed answer fails open and lets the call through: the decision model must never be the reason a tool call gets stuck.
 
 There is one deliberate exception, and it is off by default: **the `danger-full-access` permission request**. Autonomy does not silence those cards, because they do not travel through this plugin's tool guard at all — the sandbox escalation chain (`dsh-tool-bash` / `dsh-tool-fs` → `dsh-sandbox`'s `approveEscalation()` → `ctx.approval.request()`) asks the user directly, and the Auto preset is itself `sandbox: danger-full-access` with `approval: ask`. Turn on "dangerous permission requests go to the decision model" and those cards are judged first: when the model agrees, the call proceeds without a card; everything else (it wants to ask, it wants to deny, it degraded, it did not recognise the request) is still shown to you. It can only allow, never reject — the host reports any non-grant outcome to the model as "the user rejected", and letting a small model pose as the user would misreport who made the decision. Enabling it shows a risk and liability notice first: it can hand out file-system-wide write access without a human in the loop.
 
-## 4. The free model can also be a fallback, not just a primary
+## 5. The free model can also be a fallback, not just a primary
 
 The free model above is normally either your primary decision model or unused. There is a third role: **keep your own provider as primary, and switch to the free model only when it fails.** Turn on "free-model fallback" and any 4xx (429 insufficient balance, 402 out of credit, 401/403 bad key) or 5xx from your provider — plus a 200 with an unusable body — makes that one call retry on the free model instead of degrading. Timeouts and network errors are deliberately excluded: they already have their own cold-start retry, and re-issuing them elsewhere only stretches the worst-case wait. Off by default, since it makes the plugin fetch the free-model config ahead of time and can add one request on failure.
 
-## 5. Several free configs, measured, fastest wins
+## 6. Several free configs, measured, fastest wins
 
 The free config used to be a single object. It can now carry a `candidates` array, so the authorization service hands out several channels at once — different regions, different keys, or different services. The old single-object shape keeps working verbatim: the top-level fields stay authoritative and are treated as the first channel, so nothing about an older payload changes.
 

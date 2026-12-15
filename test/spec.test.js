@@ -15,11 +15,6 @@ import { POINT_SPECS, findSpec, readChoice, readNoul, readScore } from "../lib/p
 
 /** 一份覆盖全部阈值的配置（与 index.js 的 DEFAULTS 对齐）。 */
 const CFG = {
-  routeCheapProvider: "deepseek-official",
-  routeCheapModel: "deepseek-flash",
-  routeMaxScore: 0.4,
-  routeMechanicalFloor: 0.6,
-  routeRiskFloor: 0.3,
   delegateConfidenceFloor: 0.5,
   delegateBlockingFloor: 0.6,
   delegateParallelFloor: 0.5,
@@ -55,7 +50,7 @@ const score = (value, levels = 5) => ({ type: "score", score: value, confidence:
 
 test("每个注册的决策点都有规格实现", () => {
   const expected = [
-    "route",
+    "taskTier",
     "delegate",
     "compact",
     "turnStop",
@@ -76,7 +71,18 @@ test("每个注册的决策点都有规格实现", () => {
 
 test("每个规格的 build 产出 state 与非空 questions", () => {
   const inputs = {
-    route: { turn: 1, step: 1, current: { provider: "p", model: "m" }, recent: "" },
+    taskTier: {
+      turn: 1,
+      step: 1,
+      current: { provider: "p", model: "m" },
+      recent: "",
+      incoming: "帮我重构这个模块",
+      timing: "turn",
+      candidates: [
+        { tier: "critical", provider: "strong", model: "pro", effort: "high" },
+        { tier: "regular", provider: "mid", model: "std" },
+      ],
+    },
     delegate: { turn: 1, step: 1, incoming: "帮我重构这个模块", recent: "" },
     compact: { totalTokens: 150000, triggerTokens: 100000, oversized: 3, nodes: 40, recent: "" },
     turnStop: { turn: 1, last: "已完成", pendingTools: 0, steered: 0 },
@@ -152,50 +158,91 @@ test("readScore 把档位归一化到 0–1", () => {
   assert.equal(readScore({ q: { type: "noul", noul: 1 } }, "q", 5), undefined);
 });
 
-// ---------------------------------------------------------------- 模型路由
+// ---------------------------------------------------------------- 任务档位
 
-test("路由：机械低需求步骤下沉到便宜模型", () => {
-  const parsed = POINT_SPECS.route.parse({
-    capability: score(1), // 0.25
-    mechanical: noul(0.9),
-    risky: noul(0.05),
-  });
+const TIER_CANDIDATES = [
+  { tier: "critical", provider: "strong", model: "pro", effort: "high" },
+  { tier: "regular", provider: "mid", model: "std" },
+  { tier: "tool", provider: "cheap", model: "flash", effort: "low" },
+];
+
+const tierInput = {
+  turn: 1,
+  step: 1,
+  incoming: "帮我重构整个模块",
+  recent: "",
+  current: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+  timing: "turn",
+  afterToolResult: false,
+  candidates: TIER_CANDIDATES,
+};
+
+test("任务档位：选项是「档位 × 组内路由」的组合，写明类别与路由文本", () => {
+  const built = POINT_SPECS.taskTier.build(tierInput);
+  assert.equal(built.questions.route.type, "choice");
+  const criteria = built.questions.route.criteria;
+  assert.equal(criteria.r0, "Critical / demanding — strong/pro");
+  assert.equal(criteria.r1, "Routine — mid/std");
+  assert.equal(criteria.r2, "Tool / mechanical — cheap/flash");
+  assert.equal(built.state.timing, "turn");
+  assert.equal(built.state.afterToolResult, false);
+  assert.deepEqual(Object.keys(built.state.categories).sort(), ["critical", "regular", "tool"]);
+});
+
+test("任务档位：选中攻坚路由 → switch，带 tier / provider / model / effort", () => {
+  const parsed = POINT_SPECS.taskTier.parse({ route: choice("r0", 0.92) });
   assert.ok(parsed !== undefined);
-  const action = POINT_SPECS.route.decide(parsed, CFG);
+  const action = POINT_SPECS.taskTier.decide(parsed, CFG, tierInput);
   assert.equal(action.kind, "switch");
-  assert.equal(action.provider, "deepseek-official");
-  assert.equal(action.model, "deepseek-flash");
+  assert.equal(action.tier, "critical");
+  assert.equal(action.provider, "strong");
+  assert.equal(action.model, "pro");
+  assert.equal(action.effort, "high");
+  assert.ok(action.reason.startsWith("decision-engine-tasktier:"));
 });
 
-test("路由：能力需求高则保留强模型", () => {
-  const parsed = POINT_SPECS.route.parse({
-    capability: score(4), // 1.0
-    mechanical: noul(0.9),
-    risky: noul(0.05),
+test("任务档位：该档没配思考强度时不带 effort 字段", () => {
+  const parsed = POINT_SPECS.taskTier.parse({ route: choice("r1") });
+  const action = POINT_SPECS.taskTier.decide(parsed, CFG, tierInput);
+  assert.equal(action.kind, "switch");
+  assert.equal(action.tier, "regular");
+  assert.equal(action.provider, "mid");
+  assert.equal(action.model, "std");
+  assert.equal(Object.hasOwn(action, "effort"), false);
+});
+
+test("任务档位：选中的就是当前模型与强度 → keep", () => {
+  const parsed = POINT_SPECS.taskTier.parse({ route: choice("r1") });
+  const action = POINT_SPECS.taskTier.decide(parsed, CFG, {
+    ...tierInput,
+    current: { provider: "mid", model: "std" },
   });
-  assert.equal(POINT_SPECS.route.decide(parsed, CFG).kind, "keep");
+  assert.equal(action.kind, "keep");
+  assert.equal(action.tier, "regular");
 });
 
-test("路由：风险高则保留强模型，即使很机械", () => {
-  const parsed = POINT_SPECS.route.parse({
-    capability: score(0),
-    mechanical: noul(0.99),
-    risky: noul(0.9),
+test("任务档位：路由相同但思考强度不同 → 仍要 switch", () => {
+  const parsed = POINT_SPECS.taskTier.parse({ route: choice("r0") });
+  const action = POINT_SPECS.taskTier.decide(parsed, CFG, {
+    ...tierInput,
+    current: { provider: "strong", model: "pro" },
   });
-  assert.equal(POINT_SPECS.route.decide(parsed, CFG).kind, "keep");
+  assert.equal(action.kind, "switch");
+  assert.equal(action.effort, "high");
 });
 
-test("路由：不机械则保留强模型", () => {
-  const parsed = POINT_SPECS.route.parse({
-    capability: score(1),
-    mechanical: noul(0.1),
-    risky: noul(0.05),
-  });
-  assert.equal(POINT_SPECS.route.decide(parsed, CFG).kind, "keep");
+test("任务档位：答案不是 r<数字> 形状即视为形状不合格", () => {
+  assert.equal(POINT_SPECS.taskTier.parse({ route: choice("strong/pro") }), undefined);
+  assert.equal(POINT_SPECS.taskTier.parse({ route: choice("r0", 1.5) }), undefined);
+  assert.equal(POINT_SPECS.taskTier.parse({ route: noul(0.9) }), undefined);
+  assert.equal(POINT_SPECS.taskTier.parse({}), undefined);
 });
 
-test("路由：答案缺字段即视为形状不合格", () => {
-  assert.equal(POINT_SPECS.route.parse({ capability: score(1), mechanical: noul(0.9) }), undefined);
+test("任务档位：选项越界或候选已变化 → keep（不改模型）", () => {
+  const parsed = POINT_SPECS.taskTier.parse({ route: choice("r9") });
+  const action = POINT_SPECS.taskTier.decide(parsed, CFG, tierInput);
+  assert.equal(action.kind, "keep");
+  assert.ok(action.reason.startsWith("decision-engine-tasktier:"));
 });
 
 // ---------------------------------------------------------------- 子任务分派
@@ -420,7 +467,7 @@ test("技能：候选清单里必须有 none 这个出口", () => {
 
 test("处置结果都带可核对的 reason", () => {
   const cases = [
-    ["route", { capability: score(0), mechanical: noul(0.9), risky: noul(0) }],
+    ["taskTier", { route: choice("r0", 0.9) }],
     ["delegate", { scope: choice("inline", 0.9), parallel: noul(0.1), blocking: noul(0.1) }],
     ["compact", { distilled: noul(0.5), verbatim_needed: noul(0.5) }],
     ["turnStop", { unfinished: noul(0.2), value: noul(0.2), closed: noul(0.8) }],

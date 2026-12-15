@@ -378,24 +378,51 @@ thinkMode: never
 # 九个点全部已实装。新点默认 off —— 升级不会改变现有行为。
 #
 # 建议：先 observe 跑一段时间，对着 telemetry.jsonl 确认与人工判断一致，
-# 再逐点切 enforce。热路径的点（route / delegate / cotTranslate）尤其如此。
+# 再逐点切 enforce。热路径的点（taskTier / delegate / cotTranslate）尤其如此。
 
 # ---- 1. 工具授权：每次工具调用前判断能否放行 -------------------------------
 # 替代 auto-review——后者把完整会话历史发给主模型，每次调用都跑一遍。
 pointAuthorize: auto
 
-# ---- 2. 模型路由：机械步骤下沉到便宜模型 -----------------------------------
-# 热路径。三道闸控量：每轮最多 routeMaxStepsPerTurn 步、路由未变不问、
-# 新用户输入后的步骤不问。
-# 必须同时配好 routeCheapProvider + routeCheapModel 才会真的换模型；
-# 两者留空时即便打开此点也只会记录「本该换」。
-pointRoute: off
-routeCheapProvider: ""
-routeCheapModel: ""
-# routeMaxStepsPerTurn: 3
-# routeMaxScore: 0.4        # 能力需求归一化后超过此值就保留强模型
-# routeMechanicalFloor: 0.6 # 「机械步骤」的最低置信
-# routeRiskFloor: 0.3       # 风险达线一律保留强模型
+# ---- 2. 任务档位：按任务类别选模型组与思考强度（取代旧「模型路由」）--------
+# 热路径。固定三档：
+#   critical  关键/攻坚任务（模型思考能力高要求）
+#   regular   常规任务（模型思考能力普通要求）
+#   tool      工具任务（模型思考能力低要求）
+# 每档配一个「模型组」（`provider/model` 路由列表；模型 id 里可再有 `/`）与
+# 一个「思考强度」（reasoningEffort id，如 low / medium / high / max；留空
+# 跟随模型默认）。决策模型在「档位 × 组内路由」的组合里选一条，插件用
+# agent.model.select() 把当前会话切过去。
+#
+# 至少一档配了可用路由才会询问决策模型；配了但路由无效（provider 未注册 /
+# 模型查不到 / 该模型不提供这一档的思考强度）的条目会被跳过，并在设置页提示。
+#
+# 判定时机 taskTierTiming：
+#   turn       每轮第 1 步判一次，整轮沿用（默认）
+#   step       每一步都判
+#   turn-tool  每轮第 1 步判一次；上一条是工具结果时再判一次，且只允许选
+#              不高于本轮档位的档（工具结果后可降档，不可升档）
+#
+# 注意：旧配置里的 pointRoute / routeCheapProvider / routeCheapModel /
+# routeMax* / routeRiskFloor 已移除（被本点取代），不再读取。
+pointTaskTier: off
+taskTierTiming: turn
+# 关键/攻坚任务：模型组 + 思考强度
+taskTierCriticalModels: []
+taskTierCriticalEffort: ""
+# 常规任务：模型组 + 思考强度
+taskTierRegularModels: []
+taskTierRegularEffort: ""
+# 工具任务：模型组 + 思考强度
+taskTierToolModels: []
+taskTierToolEffort: ""
+# 示例：
+# taskTierCriticalModels: [deepseek-official/deepseek-pro, anthropic/claude-opus-4-5]
+# taskTierCriticalEffort: high
+# taskTierRegularModels: [deepseek-official/deepseek-pro]
+# taskTierRegularEffort: medium
+# taskTierToolModels: [deepseek-official/deepseek-flash]
+# taskTierToolEffort: low
 
 # ---- 3. 子任务分派：接着做 / 开 subagent / 组 agent team -------------------
 # 热路径。只在每轮第一步且带新用户输入时判断（分派只在这一刻可能改变）。

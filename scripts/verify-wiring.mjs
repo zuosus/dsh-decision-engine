@@ -110,9 +110,13 @@ check("导出 Config schema", schema !== undefined);
 
 const defaults = schema({});
 const requiredKeys = [
-  "routeCheapProvider",
-  "routeCheapModel",
-  "routeMaxStepsPerTurn",
+  "taskTierTiming",
+  "taskTierCriticalModels",
+  "taskTierCriticalEffort",
+  "taskTierRegularModels",
+  "taskTierRegularEffort",
+  "taskTierToolModels",
+  "taskTierToolEffort",
   "delegateConfidenceFloor",
   "compactDistilledFloor",
   "compactVerbatinFloor",
@@ -145,7 +149,7 @@ for (const point of plugin.DECISION_POINTS ?? []) {
 // ---- 默认行为不变 --------------------------------------------------------
 const modes = plugin.effectivePointModes(defaults);
 check("authorize 默认跟随旧 mode（observe）", modes.authorize === "observe", `实际 ${modes.authorize}`);
-for (const id of ["route", "delegate", "spawnModel", "compact", "turnStop", "retrieval", "skillPick", "cotTranslate"]) {
+for (const id of ["taskTier", "delegate", "spawnModel", "compact", "turnStop", "retrieval", "skillPick", "cotTranslate"]) {
   check(`${id} 默认 off（升级不改变行为）`, modes[id] === "off", `实际 ${modes[id]}`);
 }
 
@@ -162,7 +166,6 @@ for (const id of ["route", "delegate", "spawnModel", "compact", "turnStop", "ret
 
   const expectedHooks = [
     "tools/pre-execute",
-    "agent/request",
     "agent/pre-step",
     "agent/turn-stopping",
   ];

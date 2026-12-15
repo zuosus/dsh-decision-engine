@@ -81,7 +81,20 @@ function loadConfig() {
 
 /** 每个决策点一份「现场数据」，用来生成问题集。 */
 const INPUTS = {
-  route: { turn: 3, step: 2, current: { provider: "deepseek-official", model: "deepseek-pro" }, recent: "user: 把这个函数改成 async\nassistant: 好的，我先看实现" },
+  taskTier: {
+    turn: 3,
+    step: 1,
+    incoming: "把这个函数改成 async 并补上重试",
+    current: { provider: "deepseek-official", model: "deepseek-flash" },
+    recent: "user: 把这个函数改成 async\nassistant: 好的，我先看实现",
+    timing: "turn",
+    afterToolResult: false,
+    candidates: [
+      { tier: "critical", provider: "deepseek-official", model: "deepseek-pro", effort: "high" },
+      { tier: "regular", provider: "deepseek-official", model: "deepseek-pro" },
+      { tier: "tool", provider: "deepseek-official", model: "deepseek-flash", effort: "low" },
+    ],
+  },
   delegate: { turn: 1, step: 1, incoming: "帮我把整个 lib 目录的 CommonJS 改成 ESM，并补测试", recent: "" },
   // 子代理模型选择：候选来自宿主已授权路由，r0 是 lead 当前路由。
   spawnModel: {
@@ -128,11 +141,6 @@ const EXPECTED_KINDS = new Set([
 
 /** 与 DEFAULTS 对齐的阈值（这里只需要「能算出处置」）。 */
 const CFG = {
-  routeCheapProvider: "deepseek-official",
-  routeCheapModel: "deepseek-flash",
-  routeMaxScore: 0.4,
-  routeMechanicalFloor: 0.6,
-  routeRiskFloor: 0.3,
   delegateConfidenceFloor: 0.6,
   delegateBlockingFloor: 0.6,
   delegateParallelFloor: 0.5,

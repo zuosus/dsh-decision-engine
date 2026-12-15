@@ -1,6 +1,43 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-119 任务档位：按任务类别选模型组与思考强度，取代旧的模型路由点（2026-12-16）
+
+**背景**：用户希望本插件也具备 `dsh-set-model` 那种「让 Agent 自主决策」的能力：允许用户为关键/攻坚任务（思考能力高要求）、常规任务（思考能力普通要求）、工具任务（思考能力低要求）设置模型组与思考强度，再由 decision engine 判定任务类别与模型选择。旧版「模型路由」点（`pointRoute`）只能把机械步骤下沉到**一条**固定的便宜路由，既没有任务类别，也不能控制思考强度。
+
+**决定**（已与用户确认）：
+
+1. **固定三档**：`critical`（关键/攻坚）、`regular`（常规）、`tool`（工具）。每档配一个**模型组**（`provider/model` 路由列表，文本域每行一条，模型 id 可再含 `/`，按第一个 `/` 切分）与一个**思考强度**（`reasoningEffort` id；留空跟随模型默认）。
+2. **决策模型在组内选一条**：一次 `choice` 同时定「档位 × 路由」，选项 `r0`… 的文本是 `<类别> — provider/model`，只有一个问题 `route`。不拆成两问，避免小模型给出「类别选工具、路由却挑攻坚组」这类自相矛盾的答案。合法的路由由本地保证——候选只包含经宿主 `listProviders` / `resolveModelInfo` 校验、且提供该档 effort 的路由；没有一条可用就完全不问。
+3. **新决策点 `taskTier`（`pointTaskTier`）取代旧 `route` 点**：旧的 `pointRoute` / `routeCheapProvider` / `routeCheapModel` / `routeMax*` / `routeRiskFloor` 与 `lib/adapters/route.js`、`test/route-point.test.js` 全部删除，不再读取（旧配置里这些键会被忽略）。
+4. **判定时机是用户可选项**（`taskTierTiming`，三选一）：`turn` 每轮第 1 步判一次、整轮沿用（默认）；`step` 每一步都判；`turn-tool` 每轮第 1 步判一次，上一条相关事件是工具结果时再判一次，且只给出不高于本轮已定档位的候选（只降档、不升档）。
+5. **顺带迁移到 DSH 0.3 的模型选择契约**：DSH 0.3 起 `agent/request` 不能再改 provider/model（会抛错），唯一合法途径是 `agent.model.select()`。适配器挂在 `agent/pre-step`（`prepend: true`）：步中（`step` / `turn-tool` 的后续步骤）调用 `select()`，按宿主语义从**下一步**生效；轮首（`step === 1`）若新选择与当前不同，则 `select()` 后返回 `{ kind: 'reject' }` 让这一空转步结束，等 `agent.whenIdle()` 后把刚被 claim 的**同一批消息对象**原样重新入队（前缀回 `next-step`、最后一条 `followup`），在重入队的那次 pre-step 里凭消息 id 认出「本轮已判过」直接放行，于是新档位从第 1 步起生效。子代理会话（`origin === 'subagent'`）不参与（由 `spawnModel` 点负责）。观察模式只询问、不 `select`、不 `reject`。
+6. **fail-open 与降级**：点没开、三档全空、路由无效、答案形状不符、决策调用或 `select()` 抛错、当前已是目标选择——都原样放行/不改模型；适配器异常只记遥测。
+7. **独立的一级 UI tab「任务档位」**（用户明确要求不能塞进「守卫行为」）：位于「记录与展示」之后、「模型与统计」之前。内容：参与方式（off/observe/enforce，走 `/decisions` 的 `pointsDraft`）、判定时机（分段控件，选完即存）、三档各自的模型组（textarea，防抖 + 失焦落盘）与思考强度（下拉，选项来自 `/status` 下发的 `taskTierInfo.effortOptions`，保留当前值并带「跟随模型默认」）、以及服务端自检出的不可用路由及原因。守卫行为页的决策点列表过滤掉 `taskTier`，不再重复展示。
+8. **配置与状态**：`DEFAULTS` 新增 `taskTierTiming` 与三档 `*Models`（数组）/ `*Effort`（字符串）；`Config` schema 用 `z.union` / `z.array(z.string())`；`PUT /config` 白名单加入这 7 个键，落盘前用 `validateTaskTierPatch` 校验（非法时机、非数组模型组、非 `provider/model` 条目一律 400）；`/status` 回显 `taskTierTiming`、`taskTierTimings` 与全部三档字段；每次 `/status` 用 `inspectTaskTierGroups` 做自检并写入 `taskTierInfo`。前端 `draftFromStatus` / `configPatchOf` / `patchDiffersFromServer` 三处同步登记（数组逐元素比较），草稿缺字段时不提交，避免首屏把已保存配置清空。
+9. **前端分片编号**：新增 `lib/client-src/40-config-page-task-tier.js`（`renderTaskTierTab`，在组件闭包外、只通过参数取 `draft` / `setDraft` / `row` / `scheduleSave` / `S` / `h` / `t`），原 40、41 号分片顺移为 41、42 号（自定义 provider 编辑器、插件注册）；`brand-rename.test.js` 引用的注册分片路径同步改成 42。
+
+**为什么**：
+
+- **为什么用一个组合 choice 而不是两问**：决策端点只支持 choice / score / noul。两问会让模型给出互相矛盾的类别与路由，而矛盾时唯一安全的处置是整次放弃，等于白问。组合选项让矛盾在结构上不存在，路由合法性仍由本地保证（与 `spawnModel` 同一思路）。
+- **为什么轮首必须 reject 再重入队**：宿主 `preStep()` 在派发 `pre-step` 之前就 `model.current()` 快照了本步 selection，在 pre-step 里 `select()` 只能影响下一步；单步任务、以及每轮第一步，如果只 select 就永远在旧模型上跑。reject 不消耗 step、不发请求、不写 user/message，重入队用同一消息对象，凭消息 id 去重，不会来回反复。
+- **为什么默认 `turn`**：与旧 route 的闸门精神一致——一个任务的「要不要强模型」在开头就定了，逐步重问只是多花一次调用和等待；需要更细粒度的人可显式选 `step` 或 `turn-tool`。
+- **为什么 `turn-tool` 只降不升**：工具结果后模型是在做延续动作，此时判成「攻坚」多半是误判，升回去会把已经下沉的任务又拉回贵模型；只允许降档让这个模式只有省钱的单向收益。
+- **为什么思考强度归档位而不由决策模型选**：推理强度是各模型公布的不同 id，让决策模型猜 effort 容易给出模型不支持的 id，宿主会直接拒绝请求；绑定到用户配置的档位、并在候选校验时丢弃不支持的组合，是唯一不会把任务跑挂的做法。
+
+**验证**：
+
+- `node --test test/`：**1218 通过 / 1222**，4 条失败与 `main` 基线逐条相同（tokenhub 预设已从 `lib/providers.json` 删除、测试仍断言它存在）。新增 `test/task-tier.test.js`（8 条纯函数）、`test/task-tier-point.test.js`（15 条适配器：轮首 reject→idle 重入队、observe、off、空配置、候选过滤、已一致不 select、turn/step/turn-tool 三种时机、子代理忽略、select/决策抛错、多消息批次、自检结果）、`test/task-tier-ui.test.js`（6 条真驱动控件断言发出带对应字段的 PUT）、`test/task-tier-route.test.js`（3 条真实路由：PUT 落盘与回显、非法 400、`/decisions` 切模式）；`test/spec.test.js` / `test/engine.test.js` 中旧的 route 用例改写为 taskTier；`test/client-ui.test.js`、`test/settings-section.test.js` 的 tab 契约更新为六个 tab（任务档位在记录与展示之后、模型与统计之前）；`test/i18n-coverage.test.js` 全绿。
+- `node scripts/build-client.mjs` 重建 `lib/client.js`，`node scripts/verify-wiring.mjs` 仅剩基线 tokenhub 失败。
+
+**仍然没做 / 说明**：
+
+- 旧配置里的 `pointRoute` / `routeCheap*` / `routeMax*` / `routeRiskFloor` 不做迁移，也不再读取：用户需在「任务档位」页重新填写三档模型组。
+- `agent/request` 不再被本插件使用；其他决策点未做 DSH 0.3 适配改造（不在本次范围）。
+- 没有对真实 GUI 做 Playwright 点击验证（本机会话里 0.3.0-rc.2 宿主加载的是旧 bundle，需重启后生效）；验证以渲染测试 + 真驱动交互测试 + 真实路由测试为准。
+
+**改动文件**：`lib/task-tier.js`（新增）、`lib/adapters/task-tier.js`（新增）、`lib/adapters/route.js`（删除）、`lib/points/spec.js`、`lib/decision-points.js`、`lib/index.js`、`lib/outcomes.js`、`lib/stats.js`、`lib/session-events.js`、`lib/client-src/02-i18n-config-dictionary.js`、`04-i18n-misc-dictionary.js`、`06-i18n-template-dictionary.js`、`15-config-values-and-url.js`、`16-config-patch-and-format.js`、`30-config-sections-meta.js`、`36-config-page-guard-items.js`、`39-config-page-render.js`、`40-config-page-task-tier.js`（新增）、`41-config-page-custom-providers.js`（原 40 重命名）、`42-plugin-registration.js`（原 41 重命名）、`lib/client.js`（重建）、`lib/client-src/README.md`、`config.example.yml`、`scripts/verify-wiring.mjs`、`scripts/verify-endpoint.mjs`、`test/spec.test.js`、`test/engine.test.js`、`test/outcomes.test.js`、`test/route-point.test.js`（删除）、`test/client-ui.test.js`、`test/settings-section.test.js`、`test/brand-rename.test.js`、`test/task-tier*.test.js`（新增 4 个）、`README.md`、`README.zh.md`。
+
 ## DEC-118 把 trial 的答案画到配置页上：能答题 ≠ 答得准（2026-12-10）
 
 **背景**：DEC-117 让服务端开始把 trial 的 `answer`（那次真实决策请求返回的 noul）写进 `/status` 的通道摘要，但前端没画——数据在了没人看得见。用户要求补上这一半，并明确**不要**顺手做「96 个 GET」的探测触发改造（那是另一件事，范围不许扩大）。

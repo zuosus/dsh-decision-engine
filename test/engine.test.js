@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 
 import { createDecisionRunner } from "../lib/engine.js";
 import { POINT_SPECS } from "../lib/points/spec.js";
-import { mountRoutePoint } from "../lib/adapters/route.js";
+
 import { mountToolPoints, isRetrievalTool, retrievalQuery, DEFAULT_RETRIEVAL_TOOLS } from "../lib/adapters/tools.js";
 import { mountAgentPoints } from "../lib/adapters/agent.js";
 import { mountCotTranslatePoint } from "../lib/adapters/translate.js";
@@ -33,12 +33,6 @@ const baseCfg = (over = {}) => ({
   mode: "shadow",
   recentMessages: 0,
   recentMessageChars: 240,
-  routeCheapProvider: "cheap",
-  routeCheapModel: "cheap-1",
-  routeMaxStepsPerTurn: 2,
-  routeMaxScore: 0.4,
-  routeMechanicalFloor: 0.6,
-  routeRiskFloor: 0.3,
   delegateConfidenceFloor: 0.5,
   delegateBlockingFloor: 0.6,
   delegateParallelFloor: 0.5,
@@ -143,8 +137,16 @@ const allowNext = () => Promise.resolve({ kind: "allow" });
 // ---------------------------------------------------------------- 引擎基本语义
 
 test("off 模式连请求都不发", async () => {
-  const { runner, calls } = makeRunner({ modes: { route: "off" } });
-  const result = await runner.ask("route", { turn: 1, step: 1, current: {} });
+  const { runner, calls } = makeRunner({ modes: { taskTier: "off" } });
+  const result = await runner.ask("taskTier", {
+    turn: 1,
+    step: 1,
+    current: {},
+    incoming: "help",
+    recent: "",
+    timing: "turn",
+    candidates: [{ tier: "regular", provider: "p", model: "m" }],
+  });
   assert.equal(result.mode, "off");
   assert.equal(result.action, undefined);
   assert.equal(calls.length, 0, "off 时不得调用 classify");
@@ -176,8 +178,16 @@ test("enforce 才允许改变行为", () => {
 });
 
 test("classify 返回 null（已降级）时不再重复记遥测", async () => {
-  const { runner, entries } = makeRunner({ modes: { route: "enforce" }, classify: () => null });
-  const result = await runner.ask("route", { turn: 1, step: 1, current: {} });
+  const { runner, entries } = makeRunner({ modes: { taskTier: "enforce" }, classify: () => null });
+  const result = await runner.ask("taskTier", {
+    turn: 1,
+    step: 1,
+    current: {},
+    incoming: "help",
+    recent: "",
+    timing: "turn",
+    candidates: [{ tier: "regular", provider: "p", model: "m" }],
+  });
   assert.equal(result.degraded, "classify");
   assert.equal(entries.length, 0, "降级遥测由 client 自己记，不能记两遍");
 });
@@ -433,142 +443,6 @@ test("技能判出更匹配项时拦下并指路", async () => {
   assert.equal(decision.info.code, "DECISION_ENGINE_SKILLPICK_REDIRECT");
   assert.equal(decision.info.suggest, "right");
   assert.match(decision.reason, /right/);
-});
-
-// ---------------------------------------------------------------- 模型路由
-
-test("路由：机械步骤被换成便宜模型（enforce）", async () => {
-  const { runner } = makeRunner({
-    modes: { route: "enforce" },
-    classify: () => ({
-      answers: {
-        capability: { type: "score", score: 0, confidence: 0 },
-        mechanical: { type: "noul", noul: 0.95 },
-        risky: { type: "noul", noul: 0.02 },
-      },
-      model: "m",
-      latencyMs: 8,
-      cached: false,
-    }),
-  });
-  const ctx = makeCtx();
-  mountRoutePoint(ctx, { runner, getConfig: () => baseCfg(), digestRecent: () => "", telemetry: { noteAdapterError() {} } });
-  const replaced = await ctx.listener("agent/request")({ turn: 1, step: 1, agent: { session: makeSession() } }, () =>
-    Promise.resolve({ provider: "strong", model: "strong-1", maxTokens: 1000 }),
-  );
-  assert.equal(replaced.provider, "cheap");
-  assert.equal(replaced.model, "cheap-1");
-  assert.equal(replaced.maxTokens, 1000, "其余字段必须原样保留");
-});
-
-test("路由：observe 不换模型", async () => {
-  const { runner } = makeRunner({
-    modes: { route: "observe" },
-    classify: () => ({
-      answers: {
-        capability: { type: "score", score: 0, confidence: 0 },
-        mechanical: { type: "noul", noul: 0.95 },
-        risky: { type: "noul", noul: 0.02 },
-      },
-      model: "m",
-      latencyMs: 8,
-      cached: false,
-    }),
-  });
-  const ctx = makeCtx();
-  mountRoutePoint(ctx, { runner, getConfig: () => baseCfg(), digestRecent: () => "", telemetry: { noteAdapterError() {} } });
-  const kept = await ctx.listener("agent/request")({ turn: 1, step: 1, agent: { session: makeSession() } }, () =>
-    Promise.resolve({ provider: "strong", model: "strong-1" }),
-  );
-  assert.equal(kept.provider, "strong");
-});
-
-test("路由：每轮只问 routeMaxStepsPerTurn 步", async () => {
-  const { runner, calls } = makeRunner({
-    modes: { route: "enforce" },
-    classify: () => ({
-      answers: {
-        capability: { type: "score", score: 4, confidence: 0 },
-        mechanical: { type: "noul", noul: 0.1 },
-        risky: { type: "noul", noul: 0.9 },
-      },
-      model: "m",
-      latencyMs: 8,
-      cached: false,
-    }),
-  });
-  const ctx = makeCtx();
-  const cfg = baseCfg({ routeMaxStepsPerTurn: 2 });
-  mountRoutePoint(ctx, { runner, getConfig: () => cfg, digestRecent: () => "", telemetry: { noteAdapterError() {} } });
-  const listener = ctx.listener("agent/request");
-  const session = makeSession();
-  for (let step = 1; step <= 5; step += 1) {
-    await listener({ turn: 1, step, agent: { session } }, () => Promise.resolve({ provider: `p${step}`, model: `m${step}` }));
-  }
-  assert.equal(calls.length, 2, `应只问 2 次，实际 ${calls.length}`);
-});
-
-test("路由：换轮后重新开始判断", async () => {
-  const { runner, calls } = makeRunner({
-    modes: { route: "enforce" },
-    classify: () => ({
-      answers: {
-        capability: { type: "score", score: 4, confidence: 0 },
-        mechanical: { type: "noul", noul: 0.1 },
-        risky: { type: "noul", noul: 0.9 },
-      },
-      model: "m",
-      latencyMs: 8,
-      cached: false,
-    }),
-  });
-  const ctx = makeCtx();
-  const cfg = baseCfg({ routeMaxStepsPerTurn: 1 });
-  mountRoutePoint(ctx, { runner, getConfig: () => cfg, digestRecent: () => "", telemetry: { noteAdapterError() {} } });
-  const listener = ctx.listener("agent/request");
-  const session = makeSession();
-  await listener({ turn: 1, step: 1, agent: { session } }, () => Promise.resolve({ provider: "a", model: "a" }));
-  await listener({ turn: 1, step: 2, agent: { session } }, () => Promise.resolve({ provider: "b", model: "b" }));
-  await listener({ turn: 2, step: 1, agent: { session } }, () => Promise.resolve({ provider: "c", model: "c" }));
-  assert.equal(calls.length, 2, "第 2 轮应重新开始计步");
-});
-
-test("路由：目标未配置时不路由", async () => {
-  const { runner } = makeRunner({
-    modes: { route: "enforce" },
-    classify: () => ({
-      answers: {
-        capability: { type: "score", score: 0, confidence: 0 },
-        mechanical: { type: "noul", noul: 0.95 },
-        risky: { type: "noul", noul: 0.02 },
-      },
-      model: "m",
-      latencyMs: 8,
-      cached: false,
-    }),
-  });
-  const ctx = makeCtx();
-  const cfg = baseCfg({ routeCheapProvider: "", routeCheapModel: "" });
-  mountRoutePoint(ctx, { runner, getConfig: () => cfg, digestRecent: () => "", telemetry: { noteAdapterError() {} } });
-  const kept = await ctx.listener("agent/request")({ turn: 1, step: 1, agent: { session: makeSession() } }, () =>
-    Promise.resolve({ provider: "strong", model: "s" }),
-  );
-  assert.equal(kept.provider, "strong", "空目标不得触发路由");
-});
-
-test("路由：适配器异常时保留原 config", async () => {
-  const { runner } = makeRunner({
-    modes: { route: "enforce" },
-    classify: () => {
-      throw new Error("endpoint down");
-    },
-  });
-  const ctx = makeCtx();
-  mountRoutePoint(ctx, { runner, getConfig: () => baseCfg(), digestRecent: () => "", telemetry: { noteAdapterError() {} } });
-  const kept = await ctx.listener("agent/request")({ turn: 1, step: 1, agent: { session: makeSession() } }, () =>
-    Promise.resolve({ provider: "strong", model: "s" }),
-  );
-  assert.equal(kept.provider, "strong");
 });
 
 // ---------------------------------------------------------------- 分派 / 轮次
