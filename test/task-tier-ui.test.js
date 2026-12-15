@@ -53,6 +53,17 @@ function stateWith(over = {}) {
     taskTierToolModels: [],
     taskTierToolEffort: "",
     taskTierInfo: { effortOptions: {}, invalidRoutes: {} },
+    modelCatalog: {
+      available: true,
+      providers: [{ id: "strong", name: "Strong" }, { id: "mid", name: "Mid" }, { id: "cheap", name: "Cheap" }],
+      models: [
+        { provider: "strong", model: "pro", name: "Pro", route: "strong/pro", label: "Strong · Pro", efforts: ["high", "max"] },
+        { provider: "mid", model: "std", name: "Std", route: "mid/std", label: "Mid · Std", efforts: ["low", "medium"] },
+        { provider: "mid", model: "fast", name: "Fast", route: "mid/fast", label: "Mid · Fast", efforts: ["low"] },
+        { provider: "cheap", model: "flash", name: "Flash", route: "cheap/flash", label: "Cheap · Flash", efforts: ["off", "low"] },
+      ],
+      effortOrder: ["off", "low", "medium", "high", "max"],
+    },
     ...over,
   };
 }
@@ -235,20 +246,122 @@ test("任务档位是独立的一级 tab：三档模型组与强度、判定时�
   }
 });
 
-test("模型组文本域：改一行后发出 PUT，模型组按行提交（去空行）", async () => {
+test("模型组是勾选列表：宿主目录里每个模型一个 checkbox，已选状态回显、没有文本域", async () => {
   const page = await render();
   try {
-    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierRegularModels");
-    const textarea = findAll(row, (node) => node.type === "textarea")[0];
-    assert.ok(textarea !== undefined);
-    assert.equal(textarea.props.value, "mid/std");
-    textarea.props.onChange({ target: { value: "mid/std\nmid/fast\n\n" } });
-    textarea.props.onBlur();
+    const section = sectionOf(page.tree, "taskTier");
+    assert.equal(findAll(section, (node) => node.type === "textarea").length, 0, "模型组不应再是手填文本域");
+    const row = fieldRow(section, "taskTierCriticalModels");
+    const boxes = findAll(row, (node) => node.type === "input" && node.props.type === "checkbox");
+    assert.equal(boxes.length, 4, "应列出宿主目录里的全部 4 个模型");
+    assert.deepEqual(
+      boxes.map((node) => node.props.value),
+      ["strong/pro", "mid/std", "mid/fast", "cheap/flash"],
+    );
+    const checked = boxes.filter((node) => node.props.checked === true).map((node) => node.props.value);
+    assert.deepEqual(checked, ["strong/pro"], "已保存的模型组应回显为已勾选");
+    // 每个 checkbox 有自己的可访问名（不能都叫「关键/攻坚任务 · 模型组」）。
+    const labels = boxes.map((node) => node.props["aria-label"]);
+    assert.equal(new Set(labels).size, 4, `每个 checkbox 的名字应各不相同：${JSON.stringify(labels)}`);
+    assert.equal(labels[0], "Strong · Pro");
+    const rowText = textOf(row).join(" ");
+    assert.ok(rowText.includes("已选 1 个模型"), `应显示已选数量，实际：${rowText}`);
+  } finally {
+    page.restore();
+  }
+});
+
+test("勾选一个模型：点 checkbox 后发出带新模型组的 PUT", async () => {
+  const page = await render();
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
+    const boxes = findAll(row, (node) => node.type === "input" && node.props.type === "checkbox");
+    const fast = boxes.find((node) => node.props.value === "mid/fast");
+    assert.ok(fast !== undefined);
+    assert.equal(fast.props.checked, false);
+    fast.props.onChange({ target: { checked: true } });
     await settle();
     const put = page.calls.find((call) => call.method === "PUT" && call.url.endsWith("/config"));
     assert.ok(put !== undefined, "应发出 /config 的 PUT");
     const body = JSON.parse(put.body);
-    assert.deepEqual(body.taskTierRegularModels, ["mid/std", "mid/fast"]);
+    assert.deepEqual(body.taskTierCriticalModels, ["strong/pro", "mid/fast"]);
+  } finally {
+    page.restore();
+  }
+});
+
+test("取消勾选最后一个模型：模型组提交为空数组（真的清空）", async () => {
+  const page = await render();
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
+    const boxes = findAll(row, (node) => node.type === "input" && node.props.type === "checkbox");
+    const pro = boxes.find((node) => node.props.value === "strong/pro");
+    pro.props.onChange({ target: { checked: false } });
+    await settle();
+    const put = page.calls.find((call) => call.method === "PUT" && call.url.endsWith("/config"));
+    assert.ok(put !== undefined, "应发出 /config 的 PUT");
+    assert.deepEqual(JSON.parse(put.body).taskTierCriticalModels, []);
+  } finally {
+    page.restore();
+  }
+});
+
+test("三档各自独立勾选：同一模型可在多档同时勾上，互不影响", async () => {
+  const page = await render({
+    status: stateWith({ taskTierCriticalModels: ["strong/pro"], taskTierRegularModels: [], taskTierToolModels: [] }),
+  });
+  try {
+    const regularRow = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierRegularModels");
+    const boxes = findAll(regularRow, (node) => node.type === "input" && node.props.type === "checkbox");
+    const pro = boxes.find((node) => node.props.value === "strong/pro");
+    assert.ok(pro !== undefined);
+    assert.equal(pro.props.checked, false, "攻坚档已勾的模型不应在常规档自动勾上");
+    pro.props.onChange({ target: { checked: true } });
+    await settle();
+    const put = page.calls.find((call) => call.method === "PUT" && call.url.endsWith("/config"));
+    const body = JSON.parse(put.body);
+    assert.deepEqual(body.taskTierRegularModels, ["strong/pro"]);
+    assert.deepEqual(body.taskTierCriticalModels, ["strong/pro"], "勾常规档不应改动攻坚档");
+  } finally {
+    page.restore();
+  }
+});
+
+test("已保存但不在目录里的路由：仍列在警告里并保持已选，用户可取消", async () => {
+  const page = await render({
+    status: stateWith({
+      taskTierCriticalModels: ["strong/pro", "legacy/old"],
+      taskTierInfo: {
+        effortOptions: { critical: ["high"], regular: [], tool: [] },
+        invalidRoutes: { critical: [{ route: "legacy/old", reason: "unknown-model" }], regular: [], tool: [] },
+      },
+    }),
+  });
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
+    const rowText = textOf(row).join(" ");
+    assert.ok(rowText.includes("legacy/old"), `目录外路由应被保留并提示：${rowText}`);
+    assert.ok(rowText.includes("已选 2 个模型"), "计数应包含目录外但已保存的路由");
+    // 取消勾选目录内的模型：目录外那条仍在
+    const boxes = findAll(row, (node) => node.type === "input" && node.props.type === "checkbox");
+    const pro = boxes.find((node) => node.props.value === "strong/pro");
+    pro.props.onChange({ target: { checked: false } });
+    await settle();
+    const put = page.calls.find((call) => call.method === "PUT" && call.url.endsWith("/config"));
+    assert.deepEqual(JSON.parse(put.body).taskTierCriticalModels, ["legacy/old"]);
+  } finally {
+    page.restore();
+  }
+});
+
+test("宿主没有模型目录服务时：不显示 checkbox，给出明确说明", async () => {
+  const page = await render({
+    status: stateWith({ modelCatalog: { available: false, providers: [], models: [], effortOrder: [] } }),
+  });
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
+    assert.equal(findAll(row, (node) => node.type === "input" && node.props.type === "checkbox").length, 0);
+    assert.ok(textOf(row).join(" ").includes("宿主没有可用的模型目录服务"));
   } finally {
     page.restore();
   }

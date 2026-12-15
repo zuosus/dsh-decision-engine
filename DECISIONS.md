@@ -1,6 +1,32 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-120 任务档位模型组改为勾选宿主模型目录，不再手填（2026-12-16）
+
+**背景**：DEC-119 交付后用户提出：「模型组的内容，我不要自己输入；请给模型列表，让我可以进行勾选。」原来的模型组是每档一个 textarea，要求用户自己敲 `provider/model`，还要自己记住宿主里注册了哪些 provider 和模型 id——填错一条只会在保存时被拒或被静默跳过。
+
+**决定**：
+
+1. **模型目录来自宿主 `llm` 服务**（新模块 `lib/model-catalog.js`）：`readModelCatalog(ctx)` 依次调用 `listProviders()` → 每个 provider 的 `listModels(provider)` → 每个模型的 `resolveModelInfo(provider, model)`，整理为 `{ available, providers:[{id,name}], models:[{provider, model, name, route, label, efforts}], effortOrder }`。单个 provider 的 `listModels` 或单个模型的 `resolveModelInfo` 抛错只跳过那一项，不拖垮整份目录；宿主没有 `llm` 服务或没有目录方法时 `available:false`、`models:[]`。**不复用 `/models` 路由**：那个列的是**决策端点**的 `/v1/models`（免费模型/本地决策服务），与用户要挑来做任务切换的聊天模型是两套目录。`effortOrder` 用 `spawn-model.js` 的 `orderEfforts` 排序，前端不再抄一份 `EFFORT_RANK`。
+2. **目录随 `/status` 下发并带 60 秒 TTL 缓存**（`createModelCatalogReader`）：并发 `get()` 共享一次读取；`/status` 与保存 `taskTier*` 后的 `PUT /config` 响应里带 `modelCatalog`。缓存只活在进程内存里，不写盘。
+3. **前端模型组从 textarea 改为按档独立的 checkbox 列表**（`40-config-page-task-tier.js`）：按 provider 分组，每个模型一个 `checkbox`，显示模型名、原始 id（与名称不同时）与该模型公布的思考强度；已保存的路由回显为已勾选；每行显示「已选 N 个模型」。勾选/取消是离散动作，立即 `scheduleSave(..., true)` 发 `PUT /config` 的 `taskTier*Models` 数组（清空最后一勾也提交 `[]`）。三档各自独立勾选，同一模型可以同时属于多档。
+4. **已保存但不在目录里的路由不丢**：如果某档已保存的路由在宿主目录里已不存在（模型下线、provider 被移除），列表下方用警示色列出「以下路由不在当前模型目录中，已保留你原来的勾选：…」，计数包含它，用户可取消勾选但插件不会擅自把它从配置里删掉；原来按档显示的 `taskTierInfo.invalidRoutes` 原因说明保留。
+5. **思考强度下拉的选项改为「该档已勾选模型公布过的 effort」∪ 服务端自检结果**，按 `modelCatalog.effortOrder` 排序，保留当前值并带「跟随模型默认」。
+6. **可访问性**：`lib/client.config-controls.js` 的 `associateConfigControl` 不再覆盖控件自带的 `aria-label` / `aria-labelledby` / `aria-describedby`。此前同一行里的所有控件都会被强制挂上行的 `aria-labelledby`——勾选列表里每个 checkbox 都会被读屏器念成「关键/攻坚任务 · 模型组」，分不清在勾哪个模型。现在 checkbox 用 `aria-label`（模型的 `label`，如 `Strong · Pro`）作可访问名；没有自有名字的普通 input/select/button 仍挂行的标签，既有行为不变。
+7. **空目录提示**：宿主有目录但没有登记模型，显示「宿主没有登记任何可用模型，模型组只能为空。」；宿主没有目录服务，显示「宿主没有可用的模型目录服务，无法列出可选模型。」，不渲染 checkbox。
+
+**为什么**：
+
+- **为什么目录走宿主 `llm` 服务而不是决策端点 `/models`**：任务档位切换的是主对话用的聊天模型，这些模型只登记在宿主的 `llm` 适配器里；决策端点的 `/models` 只列决策小模型，选它来跑任务毫无意义。
+- **为什么勾选后立即保存、不做防抖**：checkbox 是一次点击完成一个离散决定，没有「打字途中半截值」的问题；立即落盘与三态分段、思考强度下拉一致。
+- **为什么目录外路由要保留**：静默删除用户之前的选择会在模型临时不可用时把配置吃掉；保留 + 标出 + 可手动取消，与「invalidRoutes 只提示不自动删」同一条原则。
+
+**验证**：
+
+- `node --test test/`：**1235 通过 / 1239**，4 条失败与 `main` 基线逐条相同（tokenhub 旧测试）。新增 `test/task-tier-catalog.test.js`（9 条：目录读取、思考强度排序与 effortOrder、空/缺失 llm、单 provider/单模型失败不拖垮、路由格式、TTL 缓存/force/并发共享）；`test/task-tier-ui.test.js` 重写为 11 条（模型组不再是 textarea、按宿主目录渲染 4 个 checkbox 且回显已选、每个 checkbox 有各自可访问名、勾选/取消/清空发带新数组的 PUT、三档独立勾选、目录外路由保留并可取消、空目录/无目录服务提示、思考强度下拉、判定时机、参与方式、自检原因）；`test/task-tier-route.test.js` 扩到 6 条（真实 `apply()` 下 `/status` 的 `modelCatalog`、无 llm 宿主、保存后响应带最新目录与自检）。`node scripts/build-client.mjs --check` 同步；`node scripts/verify-wiring.mjs` 仅剩基线 tokenhub 失败。
+
+**改动文件**：`lib/model-catalog.js`（新增）、`lib/index.js`（导入并接入 `/status` 与任务档位保存响应）、`lib/client.config-controls.js`、`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client.js`（重建）、`test/task-tier-catalog.test.js`（新增）、`test/task-tier-ui.test.js`、`test/task-tier-route.test.js`、`README.md`、`README.zh.md`、`config.example.yml`、`DECISIONS.md`。
+
 ## DEC-119 任务档位：按任务类别选模型组与思考强度，取代旧的模型路由点（2026-12-16）
 
 **背景**：用户希望本插件也具备 `dsh-set-model` 那种「让 Agent 自主决策」的能力：允许用户为关键/攻坚任务（思考能力高要求）、常规任务（思考能力普通要求）、工具任务（思考能力低要求）设置模型组与思考强度，再由 decision engine 判定任务类别与模型选择。旧版「模型路由」点（`pointRoute`）只能把机械步骤下沉到**一条**固定的便宜路由，既没有任务类别，也不能控制思考强度。

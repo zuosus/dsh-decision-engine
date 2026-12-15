@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 
 import { apply } from "../lib/index.js";
 
-function setup() {
+function setup(options = {}) {
   const home = mkdtempSync(join(tmpdir(), "dsh-tasktier-route-"));
   process.env.DSH_HOME = home;
   const routes = {};
@@ -24,7 +24,11 @@ function setup() {
   const ctx = {
     logger: { info() {}, warn() {}, debug() {} },
     on() {},
-    get(name) { return name === "connection" ? connection : undefined; },
+    get(name) {
+      if (name === "connection") return connection;
+      if (name === "llm") return options.llm;
+      return undefined;
+    },
     inject(_names, fn) { fn(); },
     plugin() {},
     effect() {},
@@ -128,6 +132,78 @@ test("PUT /decisions 可切 pointTaskTier 的三种模式，GET /decisions 回�
     }
     const bad = await env.put("/decisions", { points: { taskTier: "always" } });
     assert.equal(bad.status, 400);
+  } finally {
+    env.restore();
+  }
+});
+
+/** 一个最小的宿主 llm 服务：两个 provider、三个模型、各自公布思考强度。 */
+function makeHostLlm() {
+  const effortsByRoute = {
+    "strong/pro": [{ id: "high" }, { id: "max" }],
+    "mid/std": [{ id: "low" }, { id: "medium" }],
+    "cheap/flash": [{ id: "off" }, { id: "low" }],
+  };
+  return {
+    listProviders: () => [{ id: "strong", name: "Strong" }, { id: "mid", name: "Mid" }, { id: "cheap", name: "Cheap" }],
+    async listModels(provider) {
+      if (provider === "strong") return [{ id: "pro", name: "Pro" }];
+      if (provider === "mid") return [{ id: "std", name: "Std" }];
+      if (provider === "cheap") return [{ id: "flash", name: "Flash" }];
+      return [];
+    },
+    async resolveModelInfo(provider, model) {
+      const efforts = effortsByRoute[`${provider}/${model}`];
+      if (efforts === undefined) throw new Error("unknown model");
+      return { reasoning: { efforts } };
+    },
+  };
+}
+
+test("GET /status 下发宿主模型目录：全部 provider 的模型、思考强度与排序", async () => {
+  const env = setup({ llm: makeHostLlm() });
+  try {
+    const status = await env.get("/status");
+    const catalog = status.data.modelCatalog;
+    assert.equal(catalog.available, true, "宿主有 llm 服务时目录应可用");
+    assert.deepEqual(catalog.providers.map((item) => item.id), ["strong", "mid", "cheap"]);
+    assert.deepEqual(catalog.models.map((item) => item.route), ["strong/pro", "mid/std", "cheap/flash"]);
+    const pro = catalog.models[0];
+    assert.equal(pro.provider, "strong");
+    assert.equal(pro.model, "pro");
+    assert.equal(pro.name, "Pro");
+    assert.equal(pro.label, "Strong · Pro");
+    assert.deepEqual(pro.efforts, ["high", "max"]);
+    assert.deepEqual(catalog.effortOrder, ["off", "low", "medium", "high", "max"]);
+  } finally {
+    env.restore();
+  }
+});
+
+test("没有 llm 服务的宿主：/status 仍成功，modelCatalog.available=false、models 为空", async () => {
+  const env = setup();
+  try {
+    const status = await env.get("/status");
+    assert.equal(status.status, 200);
+    assert.equal(status.data.modelCatalog.available, false);
+    assert.deepEqual(status.data.modelCatalog.models, []);
+  } finally {
+    env.restore();
+  }
+});
+
+test("PUT /config 保存任务档位后响应里带上最新的模型目录与自检信息", async () => {
+  const env = setup({ llm: makeHostLlm() });
+  try {
+    const saved = await env.put("/config", {
+      taskTierCriticalModels: ["strong/pro"],
+      taskTierCriticalEffort: "high",
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.data));
+    assert.equal(saved.data.modelCatalog.available, true);
+    assert.equal(saved.data.modelCatalog.models.length, 3);
+    assert.deepEqual(saved.data.taskTierInfo.effortOptions.critical, ["high", "max"]);
+    assert.deepEqual(saved.data.taskTierInfo.invalidRoutes.critical, []);
   } finally {
     env.restore();
   }
