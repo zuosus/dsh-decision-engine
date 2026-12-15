@@ -9,8 +9,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  DEFAULT_TASK_TIER_CONFIDENCE_FLOOR,
   TASK_TIERS,
   TASK_TIER_TIMINGS,
+  taskTierConfidenceFloor,
   findTier,
   pickTierEffort,
   formatSelection,
@@ -138,4 +140,29 @@ test("pickTierEffort：关键取最高、常规跟随默认、工具优先 off /
   assert.equal(pickTierEffort("tool", ["high", "max"]), undefined, "没有低档时跟随默认");
   assert.equal(pickTierEffort("critical", []), undefined, "模型没公布强度就不传");
   assert.equal(pickTierEffort("nope", ascending), undefined);
+});
+
+test("taskTierConfidenceFloor：默认 0.35；候选多于 1 个时按 1.5/候选数抬高；单候选不校准", () => {
+  assert.equal(DEFAULT_TASK_TIER_CONFIDENCE_FLOOR, 0.35);
+  assert.equal(taskTierConfidenceFloor({}, 3), 0.5, "3 个候选时 1.5/3=0.5 应抬高门槛");
+  assert.equal(taskTierConfidenceFloor({}, 1), 0.35, "单候选没有歧义，不做校准");
+  assert.equal(taskTierConfidenceFloor({ taskTierConfidenceFloor: 0.6 }, 1), 0.6);
+  // config.yml 的小数会被解析成字符串，必须也认。
+  assert.equal(taskTierConfidenceFloor({ taskTierConfidenceFloor: "0.8" }, 1), 0.8);
+  assert.equal(taskTierConfidenceFloor({ taskTierConfidenceFloor: 0.1 }, 4), 0.375, "1.5/4=0.375 高于配置的 0.1");
+  assert.equal(taskTierConfidenceFloor({ taskTierConfidenceFloor: "bogus" }, 1), 0.35, "读不出来用默认");
+  assert.equal(taskTierConfidenceFloor({}, 0), 0.35, "候选为 0 不除零");
+});
+
+test("taskTierStatusFields：回显置信门槛，缺省用默认值", () => {
+  assert.equal(taskTierStatusFields({}).taskTierConfidenceFloor, 0.35);
+  assert.equal(taskTierStatusFields({ taskTierConfidenceFloor: "0.5" }).taskTierConfidenceFloor, 0.5);
+});
+
+test("validateTaskTierPatch：置信门槛必须是 0..1 的数字（含数字字符串）", () => {
+  assert.deepEqual(validateTaskTierPatch({ taskTierConfidenceFloor: 0.5 }), { ok: true });
+  assert.deepEqual(validateTaskTierPatch({ taskTierConfidenceFloor: "0.5" }), { ok: true });
+  for (const bad of [1.5, -0.1, "high", null, Number.NaN]) {
+    assert.equal(validateTaskTierPatch({ taskTierConfidenceFloor: bad }).ok, false, `应拒绝 ${String(bad)}`);
+  }
 });

@@ -516,7 +516,7 @@ test("inspectTaskTierGroups：给出每档推导出的强度与无效路由原�
   assert.deepEqual(noLlm.invalidRoutes.critical, [{ route: "strong/pro", reason: "no-llm" }]);
 });
 
-// ---------------------------------------------------------------- DEC-125
+// ---------------------------------------------------------------- DEC-126
 
 const stubVisibility = (hiddenRoutes = []) => {
   const hidden = new Set(hiddenRoutes);

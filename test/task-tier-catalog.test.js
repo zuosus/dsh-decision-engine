@@ -6,6 +6,9 @@
  */
 
 import test from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 
 import { readModelCatalog, createModelCatalogReader, formatCatalogRoute } from "../lib/model-catalog.js";
@@ -148,4 +151,32 @@ test("createModelCatalogReader：TTL 内复用缓存、force 重新读、并发�
   assert.equal(calls, 2, "过 TTL 后重新读");
   await reader.get(true);
   assert.equal(calls, 3, "force 绕过缓存");
+});
+
+test("readModelCatalog：按可见性给每个模型打 hidden 标记（不影响目录本身）", async () => {
+  const hidden = new Set(["p1/m2"]);
+  const visibility = {
+    isHidden: (provider, model) => hidden.has(`${provider}/${model}`) || hidden.has(provider),
+  };
+  const result = await readModelCatalog(makeCtx(LLM), { visibility });
+  assert.deepEqual(result.models.map((m) => [m.route, m.hidden]), [
+    ["p1/m1", false],
+    ["p1/m2", true],
+    ["p2/mm", false],
+  ]);
+  assert.equal(result.models.length, 3, "隐藏模型仍在目录里，只是被标记");
+});
+
+test("readModelCatalog：没有可见性读取器时默认按 flatmap 配置判断（缺失即全部可见）", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-catalog-visibility-"));
+  try {
+    const previous = process.env.DSH_HOME;
+    process.env.DSH_HOME = dir;
+    const result = await readModelCatalog(makeCtx(LLM));
+    assert.deepEqual(result.models.map((m) => m.hidden), [false, false, false]);
+    if (previous === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previous;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

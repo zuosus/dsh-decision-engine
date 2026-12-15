@@ -1,5 +1,5 @@
 /**
- * 模型可见性读取测试（DEC-125）。
+ * 模型可见性读取测试（DEC-126）。
  *
  * 覆盖：flatmap config.yaml 的 hidden 解析（块列表 / 行内列表 / 引号 / 注释 /
  * 整 provider 隐藏 / 模型 id 含 `/`），缺失与损坏时按「无隐藏」fail-open，

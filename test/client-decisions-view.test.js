@@ -1825,6 +1825,34 @@ test("keyframes 只往文档里注一次；没有 document 也只是不动画、
 });
 
 
+test("热重载后已有样式表内容过期：ensureCfgSectionCss 就地刷新为当前 bundle 的 CSS（DEC-125）", async () => {
+  // 真机故障：插件 HMR 换掉 JS bundle 后页面里的 <style> 还在，ensureCfgSectionCss
+  // 只按 id 判重直接 return true，旧 CSS 永远不更新——DEC-123 给模型名加的
+  // 「透明背景」覆盖规则因此不生效，通用规则仍把选中项涂成蓝色背景。
+  const stale = {
+    tagName: "STYLE",
+    dataset: { plugin: "dsh-decision-engine", pluginCss: "dsh-decision-engine-cfg-section-css" },
+    id: "dsh-decision-engine-cfg-section-css",
+    textContent: "/* old css without override */",
+  };
+  const byId = new Map([[stale.id, stale]]);
+  const appended = [];
+  globalThis.document = {
+    head: { appendChild(node) { appended.push(node); byId.set(node.id, node); return node; } },
+    createElement: (tag) => ({ tagName: String(tag).toUpperCase(), dataset: {}, id: "", textContent: "" }),
+    getElementById: (id) => byId.get(id) ?? null,
+  };
+  try {
+    await renderDecisions({ page: ANIM_TWO });
+    const cfgAppended = appended.filter((node) => node.id === "dsh-decision-engine-cfg-section-css");
+    assert.equal(cfgAppended.length, 0, "已有同 id 的样式标签时不应再追加第二个");
+    assert.notEqual(stale.textContent, "/* old css without override */", "已有 style 的内容必须被刷新，不能只按 id 判重");
+    assert.match(String(stale.textContent), /de-task-tier__model/, "刷新后的 CSS 应包含当前 bundle 的模型名覆盖规则");
+  } finally {
+    delete globalThis.document;
+  }
+});
+
 // ===========================================================================
 // 人工审核比例（DEC-035）：决策历史页的那个滑块
 // ===========================================================================

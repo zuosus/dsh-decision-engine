@@ -222,17 +222,17 @@ test("任务档位是独立的一级 tab：三档模型组与强度、判定时�
       "pointTaskTier",
       "taskTierTiming",
       "taskTierCriticalModels",
-      "taskTierCriticalEffort",
       "taskTierRegularModels",
-      "taskTierRegularEffort",
       "taskTierToolModels",
-      "taskTierToolEffort",
     ]) {
       assert.ok(fieldRow(section, field) !== undefined, `任务档位页缺少字段 ${field}`);
     }
+    for (const field of ["taskTierCriticalEffort", "taskTierRegularEffort", "taskTierToolEffort"]) {
+      assert.equal(fieldRow(section, field), undefined, `思考强度不应再作为独立行出现（${field}）`);
+    }
     const bodyText = textOf(section).join("\n");
     assert.ok(bodyText.includes("关键/攻坚任务 · 模型组"));
-    assert.ok(bodyText.includes("常规任务 · 思考强度"));
+    assert.equal(bodyText.includes("· 思考强度"), false, "不应再有独立的思考强度分组");
     assert.ok(bodyText.includes("工具任务 · 模型组"));
     // 独立 tab：守卫行为里不再有 taskTier 的参与模式卡片。
     const guard = sectionOf(page.tree, "guard");
@@ -380,12 +380,12 @@ test("宿主没有模型目录服务时：不显示模型按钮，给出明确�
   }
 });
 
-test("思考强度是只读说明：没有可选控件，按档显示固定策略与实际生效强度", async () => {
+test("思考强度内联在已选模型里：没有独立的强度行，选中显示解析结果、未选不显示", async () => {
   const page = await render({
     status: stateWith({
       taskTierInfo: {
         effortPlan: {
-          critical: { mode: "highest", offered: ["high", "max"], routes: [{ route: "strong/pro", effort: "max" }] },
+          critical: { mode: "highest", offered: ["high", "max"], routes: [{ route: "strong/pro", effort: "max" }, { route: "mid/fast", effort: "high" }] },
           regular: { mode: "default", offered: ["low", "medium"], routes: [{ route: "mid/std", effort: null }] },
           tool: { mode: "low", offered: [], routes: [] },
         },
@@ -396,22 +396,24 @@ test("思考强度是只读说明：没有可选控件，按档显示固定策�
   try {
     const section = sectionOf(page.tree, "taskTier");
     assert.equal(findAll(section, (node) => node.type === "select").length, 0, "整页不应再有思考强度下拉");
-    const critical = fieldRow(section, "taskTierCriticalEffort");
-    assert.ok(critical !== undefined);
-    assert.equal(
-      findAll(critical, (node) => node.type === "select" || node.type === "input").length,
-      0,
-      "思考强度这一行不应有可交互控件",
-    );
-    const criticalText = textOf(critical).join(" ");
-    assert.ok(criticalText.includes("最高强度"), `实际：${criticalText}`);
-    assert.ok(criticalText.includes("strong/pro → max"), `实际：${criticalText}`);
-    const regularText = textOf(fieldRow(section, "taskTierRegularEffort")).join(" ");
-    assert.ok(regularText.includes("跟随模型默认"), `实际：${regularText}`);
-    assert.ok(regularText.includes("mid/std → 跟随默认"), `实际：${regularText}`);
-    const toolText = textOf(fieldRow(section, "taskTierToolEffort")).join(" ");
-    assert.ok(toolText.includes("off / low 优先"), `实际：${toolText}`);
-    assert.ok(toolText.includes("选择模型后在这里显示实际强度"), `实际：${toolText}`);
+    assert.equal(textOf(section).join("\n").includes("· 思考强度"), false, "不应再有独立的思考强度行");
+    const criticalRow = fieldRow(section, "taskTierCriticalModels");
+    const criticalButtons = findAll(criticalRow, (node) => node.type === "button" && node.props["data-route"] !== undefined);
+    const pro = criticalButtons.find((node) => node.props["data-route"] === "strong/pro");
+    const fast = criticalButtons.find((node) => node.props["data-route"] === "mid/fast");
+    assert.ok(pro !== undefined && fast !== undefined);
+    assert.equal(pro.props["aria-pressed"], true);
+    const proText = textOf(pro).join(" ");
+    assert.ok(proText.includes("max"), `已选模型应内联显示解析后的强度：${proText}`);
+    assert.equal(proText.includes("high / max"), false, `已选模型不再重复显示公布的强度清单：${proText}`);
+    const fastText = textOf(fast).join(" ");
+    assert.equal(fastText.includes("high"), false, `未选模型不应显示强度：${fastText}`);
+    const regularRow = fieldRow(section, "taskTierRegularModels");
+    const std = findAll(regularRow, (node) => node.type === "button" && node.props["data-route"] === "mid/std")[0];
+    assert.ok(std !== undefined);
+    assert.ok(textOf(std).join(" ").includes("跟随默认"), `effort=null 应显示跟随默认：${textOf(std).join(" ")}`);
+    // 内联强度不是独立控件：行里仍然只有模型名按钮，没有 select/input。
+    assert.equal(findAll(criticalRow, (node) => node.type === "select" || node.type === "input").length, 0);
   } finally {
     page.restore();
   }
@@ -475,6 +477,79 @@ test("服务端自检：不可用路由与原因按档显示在对应行的 note
     assert.equal(rowText.includes("思考强度"), false, "不应再出现「不提供这个思考强度」的跳过提示");
     const regularRow = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierRegularModels");
     assert.equal(textOf(regularRow).join(" ").includes("已跳过"), false, "没有无效路由的行不应显示警告");
+  } finally {
+    page.restore();
+  }
+});
+
+test("隐藏模型：标出「已在模型选择器中被隐藏」，未选的禁用，已选的仍可点取消并提示会被跳过", async () => {
+  const page = await render({
+    status: stateWith({
+      modelCatalog: {
+        ...stateWith().modelCatalog,
+        models: [
+          { provider: "strong", model: "pro", name: "Pro", route: "strong/pro", label: "Strong · Pro", efforts: ["high", "max"], hidden: true },
+          { provider: "mid", model: "std", name: "Std", route: "mid/std", label: "Mid · Std", efforts: ["low", "medium"] },
+          { provider: "mid", model: "fast", name: "Fast", route: "mid/fast", label: "Mid · Fast", efforts: ["low"], hidden: true },
+        ],
+      },
+      taskTierRegularModels: ["mid/fast", "mid/std"],
+    }),
+  });
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const criticalRow = fieldRow(section, "taskTierCriticalModels");
+    const pro = findAll(criticalRow, (node) => node.type === "button" && node.props["data-route"] === "strong/pro")[0];
+    assert.ok(pro !== undefined);
+    assert.equal(pro.props["data-hidden"], "true");
+    assert.ok(textOf(pro).join(" ").includes("已在模型选择器中被隐藏"), `已选隐藏模型应标出：${textOf(pro).join(" ")}`);
+    assert.equal(pro.props.disabled, false, "已选隐藏模型仍可点它取消");
+    assert.ok(textOf(criticalRow).join(" ").includes("strong/pro"), "已选隐藏模型应给出跳过提示");
+
+    const fast = findAll(criticalRow, (node) => node.type === "button" && node.props["data-route"] === "mid/fast")[0];
+    assert.equal(fast.props["data-hidden"], "true");
+    assert.equal(fast.props.disabled, true, "未选的隐藏模型不可新选");
+  } finally {
+    page.restore();
+  }
+});
+
+test("判定时机：选 turn-tool 后显示「什么是工具结果后可降档」的说明", async () => {
+  const page = await render({
+    status: stateWith({ taskTierTiming: "turn-tool" }),
+  });
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const explain = findAll(section, (node) => node.props?.["data-timing-explain"] === "turn-tool")[0];
+    assert.ok(explain !== undefined, "选中 turn-tool 应有解释块");
+    const text = textOf(explain).join(" ");
+    assert.ok(text.includes("工具结果后可降档"), `解释应点名该选项：${text}`);
+    assert.ok(text.includes("只允许") || text.includes("不能升"), `解释应说明只降不升：${text}`);
+    // 未选中时不应显示
+    const other = await render({ status: stateWith({ taskTierTiming: "turn" }) });
+    try {
+      assert.equal(findAll(sectionOf(other.tree, "taskTier"), (node) => node.props?.["data-timing-explain"] === "turn-tool").length, 0);
+    } finally {
+      other.restore();
+    }
+  } finally {
+    page.restore();
+  }
+});
+
+test("切换置信门槛：数字输入可编辑，修改后发出带 taskTierConfidenceFloor 的 PUT", async () => {
+  const page = await render();
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierConfidenceFloor");
+    const input = findAll(row, (node) => node.type === "input")[0];
+    assert.ok(input !== undefined);
+    assert.equal(input.props.type, "number");
+    assert.equal(input.props.value, "0.35");
+    input.props.onChange({ target: { value: "0.5" } });
+    await settle();
+    const put = page.calls.find((call) => call.method === "PUT" && call.url.endsWith("/config"));
+    assert.ok(put !== undefined);
+    assert.equal(JSON.parse(put.body).taskTierConfidenceFloor, 0.5);
   } finally {
     page.restore();
   }
