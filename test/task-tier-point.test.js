@@ -515,3 +515,150 @@ test("inspectTaskTierGroups：给出每档推导出的强度与无效路由原�
   const noLlm = await inspectTaskTierGroups(makeCtx({ llm: null }), baseCfg());
   assert.deepEqual(noLlm.invalidRoutes.critical, [{ route: "strong/pro", reason: "no-llm" }]);
 });
+
+// ---------------------------------------------------------------- DEC-125
+
+const stubVisibility = (hiddenRoutes = []) => {
+  const hidden = new Set(hiddenRoutes);
+  return {
+    isHidden: (provider, model) => hidden.has(provider) || hidden.has(`${provider}/${model}`),
+  };
+};
+
+test("隐藏路由不进候选：被 flatmap 隐藏的模型不会被选中，候选只留可见路由", async () => {
+  const cfg = baseCfg({
+    taskTierCriticalModels: ["strong/pro"],
+    taskTierRegularModels: ["mid/std"],
+    taskTierToolModels: ["cheap/flash"],
+  });
+  // 隐藏 strong/pro 与整个 cheap 域
+  const { runner, calls } = makeRunner({ cfg, answers: () => ({ route: choice("r0") }) });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, { ...deps(runner, cfg), visibility: stubVisibility(["strong/pro", "cheap"]) });
+  const agent = makeAgent(makeSession());
+  const message = userMessage("m-1", "架构改造");
+  // 当前模型设为别的路由，才能观察到插件是否切到了可见候选 mid/std。
+  const payload = payloadOf(agent, { messages: [message], modelSelection: { provider: "mid", model: "fast" } });
+  assert.deepEqual(await ctx.listener("agent/pre-step")(payload, nextEnter(payload)), { kind: "reject" });
+  assert.deepEqual(
+    calls[0].input.candidates.map((c) => `${c.provider}/${c.model}`),
+    ["mid/std"],
+    "被隐藏的 strong/pro 与 cheap/flash 不应进入候选",
+  );
+  await tick();
+  assert.deepEqual(agent.selectCalls[0], { provider: "mid", model: "std" });
+});
+
+test("全部候选都被隐藏 → 不询问、不切换、不 reject", async () => {
+  const cfg = baseCfg();
+  const { runner, calls } = makeRunner({ cfg, answers: () => ({ route: choice("r0") }) });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, { ...deps(runner, cfg), visibility: stubVisibility(["strong/pro", "mid/std", "cheap/flash"]) });
+  const agent = makeAgent(makeSession());
+  const message = userMessage("m-1", "动手改");
+  const payload = payloadOf(agent, { messages: [message] });
+  assert.equal((await ctx.listener("agent/pre-step")(payload, nextEnter(payload))).kind, "enter");
+  assert.equal(calls.length, 0);
+  assert.equal(agent.selectCalls.length, 0);
+});
+
+test("inspectTaskTierGroups：隐藏路由归为 hidden 原因，不进入 effortPlan", async () => {
+  const cfg = baseCfg({
+    taskTierCriticalModels: ["strong/pro", "mid/std"],
+    taskTierRegularModels: ["mid/std"],
+    taskTierToolModels: ["cheap/flash"],
+  });
+  const info = await inspectTaskTierGroups(makeCtx(), cfg, { visibility: stubVisibility(["strong/pro"]) });
+  assert.deepEqual(info.invalidRoutes.critical, [{ route: "strong/pro", reason: "hidden" }]);
+  assert.deepEqual(info.effortPlan.critical.routes, [{ route: "mid/std", effort: "medium" }]);
+  assert.deepEqual(info.effortPlan.regular.routes, [{ route: "mid/std", effort: null }]);
+});
+
+test("手动选择模型后本轮不再抢：新会话首次手动选择不切、不 reject，下一轮恢复自动路由", async () => {
+  const cfg = baseCfg({ taskTierTiming: "step" });
+  const { runner, calls } = makeRunner({ cfg, answers: () => ({ route: choice("r0", 0.9) }) });
+  const ctx = makeCtx();
+  const session = makeSession();
+  // 模拟用户在轮前手动选择：model/selection 事件不是本插件写的。
+  session.events.push({ type: "model/selection", seq: 1, data: { provider: "mid", model: "std" } });
+  mountTaskTierPoint(ctx, { ...deps(runner, cfg), visibility: stubVisibility() });
+  const agent = makeAgent(session);
+  const message = userMessage("m-1", "写个函数");
+  const payload = payloadOf(agent, { messages: [message], modelSelection: { provider: "mid", model: "std" } });
+  const result = await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
+  assert.equal(result.kind, "enter");
+  assert.equal(calls.length, 0, "手动选择后的本轮不应询问或切换");
+  assert.equal(agent.selectCalls.length, 0);
+
+  // 同一轮第 2 步仍不抢
+  const step2 = payloadOf(agent, { step: 2, messages: [], modelSelection: { provider: "mid", model: "std" } });
+  assert.equal((await ctx.listener("agent/pre-step")(step2, nextEnter(step2))).kind, "enter");
+  assert.equal(calls.length, 0);
+
+  // 本轮结束，下一轮恢复自动路由
+  session.events.push({ type: "turn/end", seq: 2, data: {} });
+  const nextTurn = payloadOf(agent, { turn: 2, messages: [userMessage("m-2", "继续")], modelSelection: { provider: "mid", model: "std" } });
+  assert.deepEqual(await ctx.listener("agent/pre-step")(nextTurn, nextEnter(nextTurn)), { kind: "reject" });
+  assert.equal(calls.length, 1);
+  await tick();
+  assert.equal(agent.selectCalls.length, 1);
+});
+
+test("插件自己 select 写入的 model/selection 不算手动选择：重入队后照常放行且不再重问", async () => {
+  const cfg = baseCfg({ taskTierTiming: "step" });
+  const { runner, calls } = makeRunner({ cfg, answers: () => ({ route: choice("r0", 0.9) }) });
+  const ctx = makeCtx();
+  const session = makeSession();
+  let seq = 1;
+  const select = (selection) => {
+    agent.selectCalls.push(selection);
+    session.events.push({ type: "model/selection", seq: seq++, data: selection });
+  };
+  mountTaskTierPoint(ctx, { ...deps(runner, cfg), visibility: stubVisibility() });
+  const agent = makeAgent(session);
+  agent.model.select = select;
+  const message = userMessage("m-1", "改个配置");
+  const payload = payloadOf(agent, { messages: [message] });
+  assert.deepEqual(await ctx.listener("agent/pre-step")(payload, nextEnter(payload)), { kind: "reject" });
+  await tick();
+  assert.equal(agent.selectCalls.length, 1);
+  // 重入队第 1 步：插件自己写的 selection 不算手动，仍按原逻辑跳过且不再问。
+  const second = payloadOf(agent, {
+    turn: 2,
+    messages: [message],
+    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "max" },
+  });
+  assert.equal((await ctx.listener("agent/pre-step")(second, nextEnter(second))).kind, "enter");
+  assert.equal(calls.length, 1);
+  // 同轮第 2 步（step 模式）仍会自动判定：证明没有被自己的 selection 误判为手动而停用。
+  const third = payloadOf(agent, {
+    turn: 2,
+    step: 2,
+    messages: [],
+    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "max" },
+  });
+  await ctx.listener("agent/pre-step")(third, nextEnter(third));
+  assert.equal(calls.length, 2);
+});
+
+test("低置信答案 → keep，不切模型；置信度足够才切", async () => {
+  const cfg = baseCfg();
+  // 14 个候选时门槛取 max(0.35, 1.5/14≈0.107) = 0.35；conf 0.19 不够。
+  const low = makeRunner({ cfg, answers: () => ({ route: choice("r0", 0.19) }) });
+  const ctxLow = makeCtx();
+  mountTaskTierPoint(ctxLow, { ...deps(low.runner, cfg), visibility: stubVisibility() });
+  const agentLow = makeAgent(makeSession());
+  const msg = userMessage("m-1", "干活");
+  const payload = payloadOf(agentLow, { messages: [msg] });
+  assert.equal((await ctxLow.listener("agent/pre-step")(payload, nextEnter(payload))).kind, "enter");
+  assert.equal(low.calls.length, 1);
+  assert.equal(low.calls[0].input.candidates.length, 3);
+  assert.equal(agentLow.selectCalls.length, 0, "conf=0.19 低于门槛不应切模型");
+
+  const high = makeRunner({ cfg, answers: () => ({ route: choice("r0", 0.6) }) });
+  const ctxHigh = makeCtx();
+  mountTaskTierPoint(ctxHigh, { ...deps(high.runner, cfg), visibility: stubVisibility() });
+  const agentHigh = makeAgent(makeSession());
+  assert.deepEqual(await ctxHigh.listener("agent/pre-step")(payloadOf(agentHigh, { messages: [msg] }), nextEnter(payloadOf(agentHigh, { messages: [msg] }))), { kind: "reject" });
+  assert.equal(agentHigh.selectCalls.length, 1);
+});
