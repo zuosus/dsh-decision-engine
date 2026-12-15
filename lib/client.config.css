@@ -311,6 +311,16 @@
 }
 .de-settings .de-cfg__control button[aria-pressed] { background: var(--de-border) !important; }
 .de-settings .de-cfg__control button[aria-pressed="true"] { background: var(--de-accent) !important; }
+/* 任务档位模型名（DEC-122 / DEC-123）：选中与未选只靠文字颜色区分，不要背景色块。
+ * 专用类必须排在上一组通用 aria-pressed 规则之后（同优先级后者生效），否则
+ * .de-cfg__control 的通用规则会给选中项铺上 --de-accent 背景、未选项铺上边框色背景。 */
+.de-settings .de-cfg__control button.de-task-tier__model[aria-pressed],
+.de-settings .de-cfg__control button.de-task-tier__model[aria-pressed="true"],
+.de-settings .de-cfg__control button.de-task-tier__model:hover {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
 /* 人工审核比例（DEC-110）已与密钥保存位置统一为 .de-cfg__seg--block
  * 分段控件：四档共一条外框与 2px 内衬，选中段反色。旧的 .de-tolerance__*
  * 那套「分隔线 + 首末段贴合圆角」规则整体删除，避免两套外形并存。

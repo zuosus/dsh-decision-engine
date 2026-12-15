@@ -345,6 +345,16 @@ test("failed autosave is readable inside config root, retryable, and announced",
   assert.ok(live.some((node) => text(node).includes(failure)), "save failure needs role=status or role=alert");
 });
 
+test("任务档位模型名只靠文字颜色区分：CSS 覆盖通用按钮的选中背景（DEC-123）", () => {
+  assert.ok(css.trim(), "configuration stylesheet must exist");
+  assert.match(css, /\.de-settings \.de-cfg__control button\.de-task-tier__model[^{}]*\{[^{}]*background:\s*transparent\s*!important/,
+    "模型名按钮必须用专用类覆盖 .de-cfg__control button[aria-pressed] 的背景，否则选中/未选会出现背景色块");
+  // 覆盖规则必须晚于通用规则，或选择器更具体，否则同优先级下会被通用规则压过。
+  const generic = css.indexOf(".de-settings .de-cfg__control button[aria-pressed]");
+  const specific = css.search(/\.de-settings \.de-cfg__control button\.de-task-tier__model/);
+  assert.ok(generic >= 0 && specific > generic, "模型名的文字色规则必须排在通用 aria-pressed 背景规则之后");
+});
+
 test("配置页必须自己注入样式表：真实宿主里没有别处会注（DEC-104 回归）", () => {
   // 回归事故：DEC-104 把四个折叠分组改成五个一级 tab 时，注入样式的那个
   // `useEffect` 是和折叠状态绑在一起的，删折叠逻辑时被一起删掉了。结果在

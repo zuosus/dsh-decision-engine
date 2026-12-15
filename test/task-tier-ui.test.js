@@ -265,6 +265,15 @@ test("模型组是点名字的选择器：没有 checkbox，每个模型一个 b
     const unpicked = buttons.find((node) => node.props["data-route"] === "mid/fast");
     assert.ok(colorOf(picked) !== colorOf(unpicked), "选中与未选的文字颜色必须不同");
     assert.ok(!String(colorOf(unpicked)).includes("state-warn"), "未选只是暗淡，不应是警示色");
+    // DEC-123 追加：只靠文字颜色区分，不靠背景色、边框或字重。
+    for (const node of buttons) {
+      const style = node.props.style ?? {};
+      assert.equal(style.background ?? style.backgroundColor ?? "transparent", "transparent", "模型名按钮不应有背景色");
+      assert.ok((node.props.className ?? "").split(/\s+/).includes("de-task-tier__model"), "模型名按钮需带专用类供 CSS 覆盖通用按钮背景");
+    }
+    assert.equal(picked.props.style.fontWeight, unpicked.props.style.fontWeight, "选中与未选的字重必须相同（只靠文字颜色区分）");
+    assert.equal(picked.props.style.backgroundColor, undefined, "选中态不应设置背景色");
+    assert.equal(unpicked.props.style.backgroundColor, undefined, "未选态不应设置背景色");
     // 每个按钮有自己的可访问名（不能都叫「关键/攻坚任务 · 模型组」）。
     const labels = buttons.map((node) => node.props["aria-label"]);
     assert.equal(new Set(labels).size, 4, `每个模型名按钮的名字应各不相同：${JSON.stringify(labels)}`);

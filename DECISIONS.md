@@ -1,6 +1,29 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-123 任务档位模型名只靠文字颜色区分，不要背景色块（2026-12-16）
+
+**取代**: DEC-122 第 2 条里「`fontWeight` 选中 600 / 未选 400」以及任何会被读成「背景色/字重高亮」的实现。DEC-122 的其余条款（点模型名切换、`button`、`aria-pressed`、文字色高亮/暗淡）继续有效。
+
+**背景**：DEC-122 交付后用户反馈「不要背景色来区分，就只要文字颜色区分就行」。问题出在两处：一是模型名按钮挂了 `aria-pressed`，而配置页 CSS 的通用规则 `.de-settings .de-cfg__control button[aria-pressed] { background: var(--de-border) !important; }` 与 `[aria-pressed="true"] { background: var(--de-accent) !important; }` 会给选中项铺强调色底、未选项铺边框色底；二是 DEC-122 还给选中项加了 `fontWeight: 600`。两者都让「区分」不再只是文字颜色。
+
+**决定**：
+
+1. **给模型名按钮加专用类 `de-task-tier__model`**，在 `lib/client.config.css` 里追加覆盖规则（排在通用 `aria-pressed` 背景规则之后，同优先级后者生效）：
+   `.de-settings .de-cfg__control button.de-task-tier__model[aria-pressed], ... [aria-pressed="true"], ...:hover { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }`
+   —— 选中、未选、悬停三种状态都没有背景色块、边框或阴影。
+2. **去掉字重差异**：按钮不再设 `fontWeight: 600/400`，选中与未选字重一致；颜色改用配置页既有的语义令牌 `--de-accent`（选中）/ `--de-muted`（未选），缺失时回退 `--dsw-alias-state-business-primary` / `--dsw-alias-label-secondary`。
+3. **保留 `aria-pressed`**：它是可访问状态，不是视觉样式；读屏器与测试仍能判读选中态。模型名自身的 `fontWeight: 500` 与 effort 小字的 `opacity` 不属于选中态区分，保持不变。
+
+**为什么**：
+
+- **为什么不用背景色**：用户明确要求只要文字颜色；而且通用规则是 `!important`，不覆盖就会在真实宿主里悄悄生效——上一轮只做了内联样式、在单测里看不出，只有把真实 CSS 与节点放在同一页面里量计算样式才会暴露。
+- **为什么连字重一起去掉**：字重也是「文字之外的区分手段」；既然要求只有颜色，就统一字重，颜色是唯一信号。
+
+**验证**：`test/task-tier-ui.test.js` 增加断言（按钮带 `de-task-tier__model` 类、无背景色、选中/未选 `fontWeight` 相同）；`test/config-design.test.js` 增加 CSS 覆盖断言（专用类规则存在且排在通用规则之后）。用 Playwright 在 `.de-settings` 真实 CSS 外壳里渲染真实 40 号分片：选中 `color: rgb(47, 111, 237)`、未选 `rgb(122, 122, 122)`，两者 `backgroundColor: rgba(0, 0, 0, 0)`、`borderColor: rgba(0, 0, 0, 0)`、`fontWeight: 400`，hover 同样透明。
+
+**改动文件**：`lib/client-src/40-config-page-task-tier.js`、`lib/client.config.css`、`lib/client.js`（重建）、`test/task-tier-ui.test.js`、`test/config-design.test.js`、`README.md`、`README.zh.md`、`DECISIONS.md`。
+
 ## ⛔️ DEC-122 任务档位模型组：点模型名选择，取代 checkbox（2026-12-16）
 
 **取代**: DEC-120 第 3 条（「按档独立的 checkbox 列表」）及第 6 条中与 checkbox 可访问名相关的部分。其余条款（目录来源、TTL 缓存、目录外路由保留、思考强度按档推导）继续有效。
