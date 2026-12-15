@@ -47,12 +47,9 @@ function stateWith(over = {}) {
     taskTierTiming: "turn",
     taskTierTimings: ["turn", "step", "turn-tool"],
     taskTierCriticalModels: ["strong/pro"],
-    taskTierCriticalEffort: "high",
     taskTierRegularModels: ["mid/std"],
-    taskTierRegularEffort: "",
     taskTierToolModels: [],
-    taskTierToolEffort: "",
-    taskTierInfo: { effortOptions: {}, invalidRoutes: {} },
+    taskTierInfo: { effortPlan: {}, invalidRoutes: {} },
     modelCatalog: {
       available: true,
       providers: [{ id: "strong", name: "Strong" }, { id: "mid", name: "Mid" }, { id: "cheap", name: "Cheap" }],
@@ -367,26 +364,38 @@ test("宿主没有模型目录服务时：不显示 checkbox，给出明确说�
   }
 });
 
-test("思考强度下拉：包含服务端下发的可选值 + 当前值 + 跟随默认，改后发出 PUT", async () => {
+test("思考强度是只读说明：没有可选控件，按档显示固定策略与实际生效强度", async () => {
   const page = await render({
     status: stateWith({
       taskTierInfo: {
-        effortOptions: { critical: ["high", "max"], regular: ["low", "medium"], tool: ["off", "low"] },
+        effortPlan: {
+          critical: { mode: "highest", offered: ["high", "max"], routes: [{ route: "strong/pro", effort: "max" }] },
+          regular: { mode: "default", offered: ["low", "medium"], routes: [{ route: "mid/std", effort: null }] },
+          tool: { mode: "low", offered: [], routes: [] },
+        },
         invalidRoutes: {},
       },
     }),
   });
   try {
-    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalEffort");
-    const select = findAll(row, (node) => node.type === "select")[0];
-    assert.ok(select !== undefined);
-    const values = findAll(select, (node) => node.type === "option").map((node) => node.props.value);
-    assert.deepEqual(values, ["", "high", "max"]);
-    select.props.onChange({ target: { value: "max" } });
-    await settle();
-    const put = page.calls.find((call) => call.method === "PUT" && call.url.endsWith("/config"));
-    assert.ok(put !== undefined);
-    assert.equal(JSON.parse(put.body).taskTierCriticalEffort, "max");
+    const section = sectionOf(page.tree, "taskTier");
+    assert.equal(findAll(section, (node) => node.type === "select").length, 0, "整页不应再有思考强度下拉");
+    const critical = fieldRow(section, "taskTierCriticalEffort");
+    assert.ok(critical !== undefined);
+    assert.equal(
+      findAll(critical, (node) => node.type === "select" || node.type === "input").length,
+      0,
+      "思考强度这一行不应有可交互控件",
+    );
+    const criticalText = textOf(critical).join(" ");
+    assert.ok(criticalText.includes("最高强度"), `实际：${criticalText}`);
+    assert.ok(criticalText.includes("strong/pro → max"), `实际：${criticalText}`);
+    const regularText = textOf(fieldRow(section, "taskTierRegularEffort")).join(" ");
+    assert.ok(regularText.includes("跟随模型默认"), `实际：${regularText}`);
+    assert.ok(regularText.includes("mid/std → 跟随默认"), `实际：${regularText}`);
+    const toolText = textOf(fieldRow(section, "taskTierToolEffort")).join(" ");
+    assert.ok(toolText.includes("off / low 优先"), `实际：${toolText}`);
+    assert.ok(toolText.includes("勾选模型后在这里显示实际强度"), `实际：${toolText}`);
   } finally {
     page.restore();
   }
@@ -430,11 +439,11 @@ test("服务端自检：不可用路由与原因按档显示在对应行的 note
   const page = await render({
     status: stateWith({
       taskTierInfo: {
-        effortOptions: { critical: ["high"], regular: [], tool: [] },
+        effortPlan: {},
         invalidRoutes: {
           critical: [
             { route: "ghost/model", reason: "unknown-provider" },
-            { route: "strong/pro", reason: "effort-unsupported" },
+            { route: "strong/missing", reason: "unknown-model" },
           ],
           regular: [],
           tool: [],
@@ -446,7 +455,8 @@ test("服务端自检：不可用路由与原因按档显示在对应行的 note
     const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
     const rowText = textOf(row).join(" ");
     assert.ok(rowText.includes("ghost/model（provider 未注册）"), `实际：${rowText}`);
-    assert.ok(rowText.includes("strong/pro（该模型不提供这个思考强度）"), `实际：${rowText}`);
+    assert.ok(rowText.includes("strong/missing（模型不可用）"), `实际：${rowText}`);
+    assert.equal(rowText.includes("思考强度"), false, "不应再出现「不提供这个思考强度」的跳过提示");
     const regularRow = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierRegularModels");
     assert.equal(textOf(regularRow).join(" ").includes("已跳过"), false, "没有无效路由的行不应显示警告");
   } finally {

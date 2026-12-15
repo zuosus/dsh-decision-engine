@@ -1,6 +1,41 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-121 任务档位的思考强度改为按档固定推导，不再由用户选择（2026-12-16）
+
+**背景**：DEC-120 交付后用户报告设置页出现「以下路由当前不可用，已跳过：XXX（该模型不提供这个思考强度）」。根因是思考强度此前是**每档一个用户配置项**（`taskTier*Effort`）：用户要先知道每个模型公布了哪些 `reasoningEffort` id 才填得对，填错一条不会报错，只会让整条路由在运行时被静默跳过——用户配了模型，却看到「已跳过」，而且改起来无从下手。用户的要求很明确：**不允许用户选择（也不在 UI 上展示可选项），改成按档强制**——关键任务用最高强度、常规任务用默认强度、工具任务有 `off` / `low` 就用它、没有就跟随默认。
+
+**决定**：
+
+1. **思考强度不再是配置项**：`DEFAULTS`、Config schema、`PUT /config` 白名单、`/status` 回显全部去掉 `taskTierCriticalEffort` / `taskTierRegularEffort` / `taskTierToolEffort`。旧配置里残留的这三个键**被忽略而不是报错**（不删用户文件、不 400 旧界面），`validateTaskTierPatch` 也不再校验它们。
+2. **新增纯函数 `pickTierEffort(tierId, effortIds)`**（`lib/task-tier.js`）：输入是该模型公布、**按强弱升序**排好的 id 列表（调用方用 `orderEfforts()` 排）。
+   - `critical` → 取最后一个（最高档，例如 `max`）；
+   - `regular` → `undefined`（不传强度 = 跟随模型默认）；
+   - `tool` → 按 `TOOL_EFFORT_PREFERENCE = ["off", "none", "minimal", "low"]` 取第一个存在的；一个都没有 → `undefined`。
+   档位定义里用 `effortMode` / `effortLabel` 描述策略，取代原来的 `effortKey`。
+3. **适配器改用推导值**（`lib/adapters/task-tier.js`）：`createValidityProbe` 只回答「这个路由能不能用」和「它公布了哪些强度」，不再拿用户填的强度去过滤；`collectCandidates` 为每条候选附上 `pickTierEffort()` 的结果。
+4. **自检结果从「可选值清单」改为「推导计划」**：`inspectTaskTierGroups()` 返回 `effortPlan[tier] = { mode, offered, routes: [{ route, effort }] }`（`effort: null` = 跟随默认），取代原来的 `effortOptions`。`invalidRoutes` 只剩三种**模型本身**的原因：`no-llm` / `unknown-provider` / `unknown-model`——`effort-unsupported` 从类型上消失了。
+5. **设置页那一行变成只读说明**（`40-config-page-task-tier.js`）：删掉 `<select>`，改为「策略标签 + 每条已勾选路由解析出的具体强度」（如 `strong/pro → max`、`mid/std → 跟随默认`）。标签与解析结果都来自服务端 `taskTierInfo.effortPlan`，前端不再自己推一遍，避免「界面显示的」和「实际生效的」是两个值。行的 `data-field` 保留原名，只作行标识，不再绑定任何配置。
+
+**为什么**：
+
+- **为什么不让用户选**：强度 id 是模型适配器各自公布的，没有统一枚举；让用户填等于让他记住宿主的内部细节，而填错的代价是整条路由被静默跳过（正是用户看到的告警）。按档固定之后，「配了模型却用不上」这一整类故障消失。
+- **为什么关键档取最高而不是取中间**：这一档的定义就是「需要强推理、错误代价高」，强度上省下来的钱远小于答错的代价；要省钱应该换档（选更便宜的模型组），而不是在同一档里降强度。
+- **为什么常规档不传强度**：不传即跟随模型默认，是模型作者为通用任务调的平衡点，比任何硬编码的中间档更不容易出错。
+- **为什么工具档优先 `off` 而不是 `minimal`**：工具任务的判定本身已经说明「不需要推理」，能关就关；`off` / `none` 是同一件事的两种叫法，两者都优先于 `low`。
+- **为什么保留 `data-field` 原名**：`test/client-ui.test.js` 的 tab 契约按行标题与字段名断言这一页的结构，保留标识让「哪一行是什么」仍然可测，而它已不再承载配置。
+
+**Rejected**：（1）保留下拉、只是把不支持的选项置灰——用户仍要理解每个模型的强度清单，且「灰色」会被读成「暂不可用」而不是「不需要选」。（2）按模型组取交集自动选强度——同一个组里不同模型公布的强度不同，交集可能为空，等于又回到「某条路由用不了」。（3）在保存时校验用户填的强度、不合法就 400——比静默跳过好，但仍然要求用户先知道 id。
+
+**Consequences / 验证**：
+
+- 新增 `pickTierEffort` 单测（最高 / 默认 / `off`→`low`→`minimal` / 无低档回落默认 / 空清单）；`readTaskTierGroups` 不再返回 `effort`，`taskTierStatusFields` 不再回显强度字段（有断言防止回退）。
+- 适配器测试改为断言推导值：`strong/pro`（high,max）→ `max`，`mid/std` → 不传，`cheap/flash`（off,low）→ `off`；`inspectTaskTierGroups` 断言 `effortPlan` 新形状，并断言 `invalidRoutes` 里不再出现 `effort-unsupported`。
+- UI 测试改为断言「整页没有 `<select>`、该行没有可交互控件、只读文本显示策略与实际强度」；路由测试断言残留的 effort 键**不落盘、不回显**。
+- `node --test test/`：**1240 项、1236 通过**，4 条失败与 `main` 基线逐条相同（tokenhub 旧测试）；`node scripts/build-client.mjs --check` 同步。
+
+**改动文件**：`lib/task-tier.js`、`lib/adapters/task-tier.js`、`lib/index.js`、`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/15-config-values-and-url.js`、`lib/client-src/16-config-patch-and-format.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client-src/06-i18n-template-dictionary.js`、`lib/client.js`（重建）、`test/task-tier.test.js`、`test/task-tier-point.test.js`、`test/task-tier-route.test.js`、`test/task-tier-ui.test.js`、`README.md`、`README.zh.md`、`config.example.yml`、`DECISIONS.md`。
+
 ## DEC-120 任务档位模型组改为勾选宿主模型目录，不再手填（2026-12-16）
 
 **背景**：DEC-119 交付后用户提出：「模型组的内容，我不要自己输入；请给模型列表，让我可以进行勾选。」原来的模型组是每档一个 textarea，要求用户自己敲 `provider/model`，还要自己记住宿主里注册了哪些 provider 和模型 id——填错一条只会在保存时被拒或被静默跳过。

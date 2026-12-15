@@ -12,6 +12,7 @@ import {
   TASK_TIERS,
   TASK_TIER_TIMINGS,
   findTier,
+  pickTierEffort,
   formatSelection,
   formatTierRoute,
   hasAnyTierRoutes,
@@ -40,7 +41,7 @@ test("路由文本按第一个 / 切分：model 里的 / 原样保留", () => {
   }
 });
 
-test("readTaskTierGroups：读三档、去重、丢弃非法条目、trim effort", () => {
+test("readTaskTierGroups：读三档、去重、丢弃非法条目、带固定强度策略", () => {
   const cfg = {
     taskTierCriticalModels: ["strong/pro", "strong/pro", "bad", "openrouter/openai/gpt-4o"],
     taskTierCriticalEffort: " high ",
@@ -55,9 +56,10 @@ test("readTaskTierGroups：读三档、去重、丢弃非法条目、trim effort
     { provider: "strong", model: "pro" },
     { provider: "openrouter", model: "openai/gpt-4o" },
   ]);
-  assert.equal(groups[0].effort, "high");
+  // 思考强度不再是配置项（DEC-121）：即使 yml 里还留着 effort 键也不读。
+  assert.equal(Object.hasOwn(groups[0], "effort"), false);
+  assert.deepEqual(groups.map((group) => group.effortMode), ["highest", "default", "low"]);
   assert.deepEqual(groups[1].models, ["mid/std"]);
-  assert.equal(groups[1].effort, "");
   assert.deepEqual(groups[2].routes, []);
   assert.equal(hasAnyTierRoutes(cfg), true);
   assert.equal(hasAnyTierRoutes({}), false);
@@ -89,23 +91,23 @@ test("normalizeTiming：未知值退回 turn", () => {
   assert.equal(normalizeTiming(undefined), "turn");
 });
 
-test("validateTaskTierPatch：合法补丁通过，非法时机 / 非数组 / 坏路由 / 非字符串 effort 被拒", () => {
+test("validateTaskTierPatch：合法补丁通过，非法时机 / 非数组 / 坏路由被拒；effort 键不再校验", () => {
   assert.deepEqual(
     validateTaskTierPatch({
       taskTierTiming: "step",
       taskTierCriticalModels: ["strong/pro"],
-      taskTierCriticalEffort: "high",
     }),
     { ok: true },
   );
   assert.equal(validateTaskTierPatch({ taskTierTiming: "hourly" }).ok, false);
   assert.equal(validateTaskTierPatch({ taskTierRegularModels: "strong/pro" }).ok, false);
   assert.equal(validateTaskTierPatch({ taskTierToolModels: ["no-slash"] }).ok, false);
-  assert.equal(validateTaskTierPatch({ taskTierCriticalEffort: 5 }).ok, false);
+  // effort 已不是配置项：残留键既不生效也不报错（DEC-121）。
+  assert.equal(validateTaskTierPatch({ taskTierCriticalEffort: 5 }).ok, true);
   assert.equal(validateTaskTierPatch({}).ok, true);
 });
 
-test("taskTierStatusFields：回显三档模型组与强度、时机", () => {
+test("taskTierStatusFields：回显三档模型组与时机，不再回显思考强度", () => {
   const fields = taskTierStatusFields({
     taskTierTiming: "bad",
     taskTierCriticalModels: ["strong/pro", "bad"],
@@ -117,9 +119,23 @@ test("taskTierStatusFields：回显三档模型组与强度、时机", () => {
   assert.equal(fields.taskTierTiming, "turn");
   assert.deepEqual(fields.taskTierTimings, ["turn", "step", "turn-tool"]);
   assert.deepEqual(fields.taskTierCriticalModels, ["strong/pro"]);
-  assert.equal(fields.taskTierCriticalEffort, "high");
   assert.deepEqual(fields.taskTierRegularModels, ["mid/std"]);
-  assert.equal(fields.taskTierRegularEffort, "");
   assert.deepEqual(fields.taskTierToolModels, ["cheap/flash"]);
-  assert.equal(fields.taskTierToolEffort, "low");
+  for (const key of Object.keys(fields)) {
+    assert.equal(/Effort/.test(key), false, `不应再回显思考强度字段：${key}`);
+  }
+});
+
+test("pickTierEffort：关键取最高、常规跟随默认、工具优先 off / low", () => {
+  const ascending = ["off", "low", "medium", "high", "max"];
+  assert.equal(pickTierEffort("critical", ascending), "max");
+  assert.equal(pickTierEffort("critical", ["low", "medium"]), "medium");
+  assert.equal(pickTierEffort("regular", ascending), undefined, "常规档不传强度 = 跟随默认");
+  assert.equal(pickTierEffort("tool", ascending), "off");
+  assert.equal(pickTierEffort("tool", ["low", "high"]), "low");
+  assert.equal(pickTierEffort("tool", ["none", "low"]), "none", "none 与 off 等价，优先用它");
+  assert.equal(pickTierEffort("tool", ["minimal", "high"]), "minimal");
+  assert.equal(pickTierEffort("tool", ["high", "max"]), undefined, "没有低档时跟随默认");
+  assert.equal(pickTierEffort("critical", []), undefined, "模型没公布强度就不传");
+  assert.equal(pickTierEffort("nope", ascending), undefined);
 });

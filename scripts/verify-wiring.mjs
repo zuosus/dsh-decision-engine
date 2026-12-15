@@ -111,12 +111,10 @@ check("导出 Config schema", schema !== undefined);
 const defaults = schema({});
 const requiredKeys = [
   "taskTierTiming",
+  // 思考强度不是配置项（DEC-121）：按档固定推导，schema 里不再有 *Effort。
   "taskTierCriticalModels",
-  "taskTierCriticalEffort",
   "taskTierRegularModels",
-  "taskTierRegularEffort",
   "taskTierToolModels",
-  "taskTierToolEffort",
   "delegateConfidenceFloor",
   "compactDistilledFloor",
   "compactVerbatinFloor",

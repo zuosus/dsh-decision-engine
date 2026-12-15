@@ -31,11 +31,8 @@ const baseCfg = (over = {}) => ({
   recentMessageChars: 240,
   taskTierTiming: "turn",
   taskTierCriticalModels: ["strong/pro"],
-  taskTierCriticalEffort: "high",
   taskTierRegularModels: ["mid/std"],
-  taskTierRegularEffort: "",
   taskTierToolModels: ["cheap/flash"],
-  taskTierToolEffort: "low",
   ...over,
 });
 
@@ -165,7 +162,8 @@ test("enforce + turn：攻坚档 → select 新路由并 reject，idle 后原样
   assert.equal(calls[0].input.afterToolResult, false);
   assert.deepEqual(calls[0].input.current, { provider: "mid", model: "std" });
   assert.equal(agent.selectCalls.length, 1);
-  assert.deepEqual(agent.selectCalls[0], { provider: "strong", model: "pro", reasoningEffort: "high" });
+  // 关键档固定取该模型公布的最高强度：strong/pro 公布 high / max → max。
+  assert.deepEqual(agent.selectCalls[0], { provider: "strong", model: "pro", reasoningEffort: "max" });
   assert.equal(agent.followupCalls.length, 0, "turn 收敛为 idle 之前不得重新入队");
 
   agent.releaseIdle();
@@ -176,7 +174,7 @@ test("enforce + turn：攻坚档 → select 新路由并 reject，idle 后原样
   const secondPayload = payloadOf(agent, {
     turn: 2,
     messages: [message],
-    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "high" },
+    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "max" },
   });
   const second = await listener(secondPayload, nextEnter(secondPayload));
   assert.deepEqual(second, { kind: "enter", messages: [message] });
@@ -227,14 +225,13 @@ test("三档都没配模型组 → 完全不问，直接放行", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("候选只保留宿主可用且支持该档思考强度的路由", async () => {
+test("候选只保留宿主可用路由；强度按档推导（关键=最高、常规=默认、工具=off）", async () => {
   const cfg = baseCfg({
+    // 配置里残留的 effort 键不再生效（DEC-121）：即使写成 low 也不会过滤路由。
     taskTierCriticalModels: ["strong/pro", "ghost/model", "strong/missing"],
-    taskTierCriticalEffort: "low", // strong/pro 只公布 high/max，不支持 low
+    taskTierCriticalEffort: "low",
     taskTierRegularModels: ["mid/std"],
-    taskTierRegularEffort: "",
     taskTierToolModels: ["cheap/flash"],
-    taskTierToolEffort: "off",
   });
   const { runner, calls } = makeRunner({
     cfg,
@@ -249,11 +246,11 @@ test("候选只保留宿主可用且支持该档思考强度的路由", async ()
   });
   await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
   assert.deepEqual(calls[0].input.candidates, [
+    { tier: "critical", provider: "strong", model: "pro", effort: "max" },
     { tier: "regular", provider: "mid", model: "std" },
     { tier: "tool", provider: "cheap", model: "flash", effort: "off" },
   ]);
-  // r0 落在 regular（critical 被过滤后从 regular 开始编号）
-  assert.deepEqual(agent.selectCalls[0], { provider: "mid", model: "std" });
+  assert.deepEqual(agent.selectCalls[0], { provider: "strong", model: "pro", reasoningEffort: "max" });
 });
 
 test("没有任何可用路由 → 不问；宿主没有 llm 服务 → 也不问", async () => {
@@ -284,7 +281,7 @@ test("选中的路由与当前选择一致 → 不 select、不 reject", async (
   const message = userMessage("m-1", "架构");
   const payload = payloadOf(agent, {
     messages: [message],
-    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "high" },
+    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "max" },
   });
   const result = await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
   assert.equal(result.kind, "enter");
@@ -308,12 +305,12 @@ test("turn：同一轮第 2 步不再判；下一轮新消息再判", async () =
   const first = payloadOf(agent, { messages: [message] });
   assert.deepEqual(await listener(first, nextEnter(first)), { kind: "reject" });
   await tick();
-  assert.deepEqual(agent.selectCalls[0], { provider: "cheap", model: "flash", reasoningEffort: "low" });
+  assert.deepEqual(agent.selectCalls[0], { provider: "cheap", model: "flash", reasoningEffort: "off" });
   // 重入队第 1 步：跳过
   const second = payloadOf(agent, {
     turn: 2,
     messages: [message],
-    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "off" },
   });
   assert.equal((await listener(second, nextEnter(second))).kind, "enter");
   assert.equal(calls.length, 1);
@@ -322,7 +319,7 @@ test("turn：同一轮第 2 步不再判；下一轮新消息再判", async () =
     turn: 2,
     step: 2,
     messages: [],
-    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "off" },
   });
   assert.equal((await listener(third, nextEnter(third))).kind, "enter");
   assert.equal(calls.length, 1, "turn 模式第 2 步不得再问");
@@ -330,12 +327,12 @@ test("turn：同一轮第 2 步不再判；下一轮新消息再判", async () =
   const fourth = payloadOf(agent, {
     turn: 3,
     messages: [userMessage("m-2", "帮我设计缓存")],
-    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "off" },
   });
   assert.deepEqual(await listener(fourth, nextEnter(fourth)), { kind: "reject" });
   await tick();
   assert.equal(calls.length, 2);
-  assert.deepEqual(agent.selectCalls[1], { provider: "strong", model: "pro", reasoningEffort: "high" });
+  assert.deepEqual(agent.selectCalls[1], { provider: "strong", model: "pro", reasoningEffort: "max" });
 });
 
 test("step：首步切换并 reject；重入队首步不重问；第 2 步再判、只 select 不 reject", async () => {
@@ -350,12 +347,12 @@ test("step：首步切换并 reject；重入队首步不重问；第 2 步再判
   const first = payloadOf(agent, { messages: [message] });
   assert.deepEqual(await listener(first, nextEnter(first)), { kind: "reject" });
   await tick();
-  assert.deepEqual(agent.selectCalls[0], { provider: "strong", model: "pro", reasoningEffort: "high" });
+  assert.deepEqual(agent.selectCalls[0], { provider: "strong", model: "pro", reasoningEffort: "max" });
   // 重入队第 1 步：不重问
   const second = payloadOf(agent, {
     turn: 2,
     messages: [message],
-    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "high" },
+    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "max" },
   });
   assert.equal((await listener(second, nextEnter(second))).kind, "enter");
   assert.equal(calls.length, 1);
@@ -364,7 +361,7 @@ test("step：首步切换并 reject；重入队首步不重问；第 2 步再判
     turn: 2,
     step: 2,
     messages: [],
-    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "high" },
+    modelSelection: { provider: "strong", model: "pro", reasoningEffort: "max" },
   });
   const thirdResult = await listener(third, nextEnter(third));
   assert.equal(thirdResult.kind, "enter");
@@ -387,12 +384,12 @@ test("turn-tool：工具结果后的步骤只在已定档位以内选择（可�
   const first = payloadOf(agent, { messages: [message] });
   assert.deepEqual(await listener(first, nextEnter(first)), { kind: "reject" });
   await tick();
-  assert.deepEqual(agent.selectCalls[0], { provider: "cheap", model: "flash", reasoningEffort: "low" });
+  assert.deepEqual(agent.selectCalls[0], { provider: "cheap", model: "flash", reasoningEffort: "off" });
   // 重入队第 1 步（跳过）
   const second = payloadOf(agent, {
     turn: 2,
     messages: [message],
-    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "off" },
   });
   await listener(second, nextEnter(second));
   assert.equal(calls.length, 1);
@@ -402,14 +399,14 @@ test("turn-tool：工具结果后的步骤只在已定档位以内选择（可�
     turn: 2,
     step: 2,
     messages: [],
-    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "off" },
   });
   const thirdResult = await listener(third, nextEnter(third));
   assert.equal(thirdResult.kind, "enter");
   assert.equal(calls.length, 2);
   assert.equal(calls[1].input.afterToolResult, true);
   assert.deepEqual(calls[1].input.candidates, [
-    { tier: "tool", provider: "cheap", model: "flash", effort: "low" },
+    { tier: "tool", provider: "cheap", model: "flash", effort: "off" },
   ]);
   // 第 3 步，上一条不是工具结果（是用户消息）→ 不问
   session.events.push({ type: "user/message", data: {} });
@@ -417,7 +414,7 @@ test("turn-tool：工具结果后的步骤只在已定档位以内选择（可�
     turn: 2,
     step: 3,
     messages: [],
-    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "low" },
+    modelSelection: { provider: "cheap", model: "flash", reasoningEffort: "off" },
   });
   await listener(fourth, nextEnter(fourth));
   assert.equal(calls.length, 2);
@@ -487,20 +484,30 @@ test("多消息批次：前缀回 next-step、最后一条 followup 唤醒", asy
   assert.deepEqual(agent.followupCalls, [second]);
 });
 
-test("inspectTaskTierGroups：列出各档 effort 选项与无效路由原因", async () => {
+test("inspectTaskTierGroups：给出每档推导出的强度与无效路由原因", async () => {
   const cfg = baseCfg({
     taskTierCriticalModels: ["strong/pro", "strong/pro", "ghost/model", "strong/missing"],
-    taskTierCriticalEffort: "low",
     taskTierRegularModels: ["mid/std"],
     taskTierToolModels: ["cheap/flash"],
-    taskTierToolEffort: "low",
   });
   const info = await inspectTaskTierGroups(makeCtx(), cfg);
-  assert.deepEqual(info.effortOptions.critical, ["high", "max"]);
-  assert.deepEqual(info.effortOptions.regular, ["low", "medium"]);
-  assert.deepEqual(info.effortOptions.tool, ["off", "low"]);
+  assert.deepEqual(info.effortPlan.critical, {
+    mode: "highest",
+    offered: ["high", "max"],
+    routes: [{ route: "strong/pro", effort: "max" }],
+  });
+  assert.deepEqual(info.effortPlan.regular, {
+    mode: "default",
+    offered: ["low", "medium"],
+    routes: [{ route: "mid/std", effort: null }],
+  });
+  assert.deepEqual(info.effortPlan.tool, {
+    mode: "low",
+    offered: ["off", "low"],
+    routes: [{ route: "cheap/flash", effort: "off" }],
+  });
+  // 无效路由只剩三种「模型本身」的原因，不再有 effort-unsupported。
   assert.deepEqual(info.invalidRoutes.critical, [
-    { route: "strong/pro", reason: "effort-unsupported" },
     { route: "ghost/model", reason: "unknown-provider" },
     { route: "strong/missing", reason: "unknown-model" },
   ]);

@@ -63,28 +63,26 @@ test("PUT /config 接受任务档位字段并落盘，/status 原样回显", asy
     const saved = await env.put("/config", {
       taskTierTiming: "turn-tool",
       taskTierCriticalModels: ["strong/pro", "openrouter/openai/gpt-4o"],
-      taskTierCriticalEffort: "high",
       taskTierRegularModels: ["mid/std"],
-      taskTierRegularEffort: "",
       taskTierToolModels: ["cheap/flash"],
-      taskTierToolEffort: "low",
+      // 残留的 effort 键（旧配置 / 旧界面会带上）：不再落盘、也不再回显。
+      taskTierCriticalEffort: "high",
     });
     assert.equal(saved.status, 200, JSON.stringify(saved.data));
     const status = await env.get("/status");
     assert.equal(status.data.taskTierTiming, "turn-tool");
     assert.deepEqual(status.data.taskTierTimings, ["turn", "step", "turn-tool"]);
     assert.deepEqual(status.data.taskTierCriticalModels, ["strong/pro", "openrouter/openai/gpt-4o"]);
-    assert.equal(status.data.taskTierCriticalEffort, "high");
     assert.deepEqual(status.data.taskTierRegularModels, ["mid/std"]);
-    assert.equal(status.data.taskTierRegularEffort, "");
     assert.deepEqual(status.data.taskTierToolModels, ["cheap/flash"]);
-    assert.equal(status.data.taskTierToolEffort, "low");
+    // 思考强度已不是配置项（DEC-121）：既不下发也不落盘。
+    assert.equal(Object.hasOwn(status.data, "taskTierCriticalEffort"), false);
 
     const text = readFileSync(env.configPath, "utf8");
     assert.match(text, /^taskTierTiming: turn-tool$/m);
     assert.match(text, /^taskTierCriticalModels: \[strong\/pro, openrouter\/openai\/gpt-4o\]$/m);
-    assert.match(text, /^taskTierCriticalEffort: high$/m);
     assert.match(text, /^taskTierToolModels: \[cheap\/flash\]$/m);
+    assert.equal(/taskTier\w*Effort/.test(text), false, `思考强度不应写进配置：\n${text}`);
 
     // 再保存一次：空模型组要能真的清空（不能因为「数组为空」被当成没写）。
     const cleared = await env.put("/config", { taskTierToolModels: [] });
@@ -197,12 +195,15 @@ test("PUT /config 保存任务档位后响应里带上最新的模型目录与�
   try {
     const saved = await env.put("/config", {
       taskTierCriticalModels: ["strong/pro"],
-      taskTierCriticalEffort: "high",
     });
     assert.equal(saved.status, 200, JSON.stringify(saved.data));
     assert.equal(saved.data.modelCatalog.available, true);
     assert.equal(saved.data.modelCatalog.models.length, 3);
-    assert.deepEqual(saved.data.taskTierInfo.effortOptions.critical, ["high", "max"]);
+    assert.deepEqual(saved.data.taskTierInfo.effortPlan.critical, {
+      mode: "highest",
+      offered: ["high", "max"],
+      routes: [{ route: "strong/pro", effort: "max" }],
+    });
     assert.deepEqual(saved.data.taskTierInfo.invalidRoutes.critical, []);
   } finally {
     env.restore();

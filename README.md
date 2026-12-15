@@ -33,17 +33,17 @@ This plugin replaces that default. **On each spawn, the decision model picks the
 - **Effort follows the target model's published `efforts`.** If it publishes none, the field is omitted rather than guessed — a guessed id fails the child spawn outright.
 - **Explicit choice wins.** A `provider`/`model` passed in the delegation call, or set with `set_model`, outranks the automatic judgement.
 
-## 3. Task tiers: a model group and reasoning effort for each kind of task
+## 3. Task tiers: a model group for each kind of task (effort is fixed per tier)
 
 The decision model also classifies the current task and switches the session to the model group you assigned to that tier. There are three fixed tiers:
 
 | Tier | Work it covers | What you configure |
 |---|---|---|
-| **Critical / demanding** (`critical`) | architecture, hard debugging, critical edits, cross-file refactors | a model group + a reasoning effort |
-| **Routine** (`regular`) | everyday coding, edits, explanations and lookups | a model group + a reasoning effort |
-| **Tool / mechanical** (`tool`) | carrying out already-decided actions, formatting, mechanical reads/writes | a model group + a reasoning effort |
+| **Critical / demanding** (`critical`) | architecture, hard debugging, critical edits, cross-file refactors | a model group (highest effort) |
+| **Routine** (`regular`) | everyday coding, edits, explanations and lookups | a model group (model default) |
+| **Tool / mechanical** (`tool`) | carrying out already-decided actions, formatting, mechanical reads/writes | a model group (off / low preferred) |
 
-A **model group** is a set of `provider/model` routes chosen by ticking models in a checklist on the **Task tiers** tab. The list comes from the models the host `llm` service currently registers (`listProviders` / `listModels` / `resolveModelInfo`), grouped by provider, one checkbox per model, each annotated with the reasoning efforts it publishes — nothing is typed by hand. The same model can be ticked in several tiers. The decision model picks one route from the chosen tier's group as a `choice` over combined `r0`… options labelled `<category> — <provider>/<model>`, so category and route can never contradict each other. The **reasoning effort** belongs to the tier (a `reasoningEffort` id such as `low` / `medium` / `high` / `max`; leave it empty to follow the model's default). Routes that the host does not know, cannot resolve, or that do not offer the tier's effort are skipped and listed in the settings tab. The session is switched through `agent.model.select()`; when the first step of a turn needs a different selection, the plugin lets that empty step end, re-admits the same claimed message, and the new selection takes effect from step 1. If no tier has a usable route — or anything fails, times out or is malformed — nothing changes (fail-open).
+A **model group** is a set of `provider/model` routes chosen by ticking models in a checklist on the **Task tiers** tab. The list comes from the models the host `llm` service currently registers (`listProviders` / `listModels` / `resolveModelInfo`), grouped by provider, one checkbox per model, each annotated with the reasoning efforts it publishes — nothing is typed by hand. The same model can be ticked in several tiers. The decision model picks one route from the chosen tier's group as a `choice` over combined `r0`… options labelled `<category> — <provider>/<model>`, so category and route can never contradict each other. The **reasoning effort is not yours to pick**: it is derived per tier (DEC-121). Critical uses the highest effort the model publishes (e.g. `max`), routine sends no effort at all and follows the model default, and tool prefers `off` / `none` / `minimal` / `low`, falling back to the model default when none is offered. The settings tab therefore has no effort dropdown — only a read-only line showing which effort each ticked route will actually use. Routes are skipped only for model-level reasons (the host has no `llm` service, the provider is not registered, the model cannot be resolved); "this model does not offer that reasoning effort" can no longer happen. The session is switched through `agent.model.select()`; when the first step of a turn needs a different selection, the plugin lets that empty step end, re-admits the same claimed message, and the new selection takes effect from step 1. If no tier has a usable route — or anything fails, times out or is malformed — nothing changes (fail-open).
 
 **When it judges** is your choice (`taskTierTiming`):
 
@@ -51,7 +51,7 @@ A **model group** is a set of `provider/model` routes chosen by ticking models i
 - `step` — on every step (from step 2 on, the selection applies from the next step)
 - `turn-tool` — once per turn, plus after a tool result, and only allowed to move to a tier no higher than the turn's tier (downgrade only)
 
-The **Task tiers** tab in DSH Settings → Decision engine holds everything: participation mode (off / observe / enforce), timing, the three model-group checklists, and their reasoning efforts. A saved route that is no longer in the host catalogue is kept and flagged so it can be unticked. This point replaces the old single-target "model routing" point (`pointRoute` / `routeCheap*` / `routeMax*` / `routeRiskFloor`, removed).
+The **Task tiers** tab in DSH Settings → Decision engine holds everything: participation mode (off / observe / enforce), timing, and the three model-group checklists (reasoning effort is fixed per tier and only displayed). A saved route that is no longer in the host catalogue is kept and flagged so it can be unticked. This point replaces the old single-target "model routing" point (`pointRoute` / `routeCheap*` / `routeMax*` / `routeRiskFloor`, removed).
 
 ## 4. The rest of the harness's behaviour is decided the same way
 
