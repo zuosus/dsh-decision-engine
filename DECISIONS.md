@@ -1,6 +1,34 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-126 任务档位不选隐藏模型、手动选择后本轮不抢、加置信门槛；解释「工具结果后可降档」（2026-12-16）
+
+**背景**：用户报告「打开任务档位后，手动选一个模型开始 turn，模型名很快变成『请选择模型 Off』，然后请求一定失败」。会话日志与 flatmap 配置确认了三件事：① `~/.dsh/dsh-model-flatmap/config.yaml` 的 `hidden` 里有 `sensenova-pool/deepseek-flash`（以及 `sensenova-pool/glm-5.3` 等），但任务档位的候选只来自宿主 `llm` 目录，不知道 flatmap 隐藏了什么，02:40:37 的 `taskTier` 判定（`conf=0.19`，`step` 模式）把会话切到了这条被隐藏的路由；flatmap 在可见目录里找不到当前模型，触发按钮回退成「请选择模型」，后面拼的 `Off` 是模型默认思考强度 `off` 的显示名，随后请求以 `400 inference request is invalid` 失败（该路由还反复 503/限流）。② `step` 模式每步都重判，用户手动选择会被下一步立即覆盖。③ `taskTier` 历史切换的置信度多为 0.19–0.45，而本点没有任何置信门槛。另外用户之前要求设置页解释「工具结果后可降档」的含义。
+
+**决定**：
+
+1. **候选与自检过滤隐藏路由**：新增 `lib/model-visibility.js`，只读 `$DSH_HOME/dsh-model-flatmap/config.yaml` 的 `hidden`（块列表 / 行内列表 / 引号 / 注释都要认），规则同 flatmap：命中 `provider/model` 或整个 `provider` id 都算隐藏；文件缺失或格式不可识别按「未隐藏」fail-open；按 mtime/size 缓存。`collectCandidates()` 跳过隐藏路由（全部被隐藏时本步不判定、不切换）；`inspectTaskTierGroups()` 把隐藏路由记为新的 `invalidRoutes` 原因 `hidden`，从 `effortPlan` 排除。`readModelCatalog()` 为每个模型附带 `hidden` 标记。
+2. **设置页**：隐藏模型照常列出但带 `data-hidden="true"` 与「已在模型选择器中被隐藏」标记，未选的按钮禁用；已选的保留（不自动改配置）并可点它取消，同时在该档给出「已选的隐藏模型会被跳过」的提示。`TASK_TIER_REASONS` 增加 `hidden`。
+3. **手动选择后本轮不抢**：适配器在每轮判定前扫描会话「最近一次 `turn/end` 之后」的 `model/selection` 事件；只要存在不是本插件写入的事件，就视为用户手动（或别处）选择了模型，本轮跳过全部任务档位判定（不询问、不切换、不 reject），下一轮恢复自动。本插件自己 `agent.model.select()` 追加的事件 seq 记入集合排除（无 seq 的桩按事件对象身份排除）。用最近一次 `turn/end` 而不是保存「上次应用值」作基线，才能覆盖新会话第一次手动选择（新会话没有历史值，保存旧值会漏掉）。
+4. **置信门槛**：新增配置 `taskTierConfidenceFloor`（默认 0.35，0–1），进入 `DEFAULTS`、Config schema、`PUT /config` 白名单与 `/status` 回显，`validateTaskTierPatch` 校验类型/范围。`taskTierConfidenceFloor(cfg, candidateCount)` 计算有效门槛：用户配置值与「候选数 > 1 时的选项数校准 `1.5 ÷ 候选数`」取较高者（单个候选没有选择歧义，不校准）。门槛检查放在 `points/spec.js` 的 `taskTier.decide()`：低于门槛返回 `keep`，原因写明「置信不足，沿用当前模型」，不切换；适配器不再另算一遍。
+5. **设置页新增「切换置信门槛」数字输入**（走既有自动保存链路），`draftFromStatus` / `configPatchOf` / `patchDiffersFromServer` 三处登记。
+6. **解释「工具结果后可降档」**：判定时机选到 `turn-tool` 时，在时机行下方显示一段完整说明（每轮开头先判一次；上一条是工具结果时再判一次；只允许降档，不能升档；非工具结果步骤不重判）。文案登记中英文词典。
+7. **合并 DEC-124 / DEC-125 的协作**：本轮改动基于 DEC-125 之后的 main，解决 `40-config-page-task-tier.js` 与 `lib/client.js` 的冲突，保留「思考强度内联显示在已选模型」的 DEC-124 行为与隐藏标记。
+
+**为什么**：
+
+- **为什么不改 flatmap**：`请选择模型 Off` 是当前模型不可见时的正常降级显示；根因在任务档位不该选隐藏路由，修复应落在选择方。
+- **为什么不自动删除配置里的隐藏/无效路由**：与既有「目录外路由保留 + 标出 + 可手动取消」一致，静默删除会在用户临时取消隐藏时把配置吃掉。
+- **为什么手动选择用事件窗口判断**：`step` 模式没有事件窗口就会每步把刚手动选的模型切走；比较「上次应用值」无法区分「用户选的」和「插件上次切的」，新会话第一轮也没有历史值。
+- **为什么加置信门槛**：历史记录里切换置信度低至 0.19，门槛能在模型乱选时保持当前模型；单候选中选它没有歧义，所以不因候选数校准被误伤。
+
+**验证**：
+
+- 新增 `test/model-visibility.test.js`（解析、provider 级/模型级隐藏、缺失与坏文件 fail-open、DSH_HOME 路径）；`test/task-tier-point.test.js` 追加隐藏路由不进候选、全部隐藏不询问不切换、`inspectTaskTierGroups` 的 `hidden` 原因、手动选择本轮不抢且下一轮恢复、插件自身 selection 不误判、低置信 keep 等用例；`test/task-tier-ui.test.js` 追加隐藏标记与禁用、`turn-tool` 解释、置信门槛输入落盘用例；`test/task-tier-route.test.js` 追加 `taskTierConfidenceFloor` 落盘/回显/非法 400；`test/task-tier.test.js` 追加有效门槛计算；`test/task-tier-catalog.test.js` 追加 `hidden` 字段。
+- 全量 `node --test test/`、`node scripts/build-client.mjs --check`、`node scripts/verify-wiring.mjs` 在合并后的 main 上重跑。
+
+**改动文件**：`lib/model-visibility.js`（新增）、`lib/model-catalog.js`、`lib/adapters/task-tier.js`、`lib/task-tier.js`、`lib/points/spec.js`、`lib/index.js`、`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/15-config-values-and-url.js`、`lib/client-src/16-config-patch-and-format.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client-src/06-i18n-template-dictionary.js`、`lib/client.js`（重建）、`README.md`、`README.zh.md`、`config.example.yml`、新增与更新的测试、`DECISIONS.md`。
+
 ## DEC-125 插件热重载后刷新已存在的样式表，修复「选中模型仍显示蓝色背景」（2026-12-16）
 
 **背景**：DEC-123 交付后用户报告「目前选中的还是显示蓝色背景色，文字看不到。这个没有修复完全。」。排查发现 `ensureCfgSectionCss()` 只按 `document.getElementById(CFG_SECTION_STYLE_ID)` 判重：标签存在就直接 `return true`，不再更新内容。插件 HMR 换掉 JS bundle 后，页面里的旧 `<style>` 还在，旧 CSS 没有 DEC-123 的 `.de-task-tier__model` 透明背景覆盖规则，于是通用规则 `.de-settings .de-cfg__control button[aria-pressed="true"] { background: var(--de-accent) !important }` 继续把选中项涂成蓝底，而文字色也接近强调色导致看不清。该问题在 Node 渲染测试和只加载新 CSS 的 Playwright 夹具里都看不到。

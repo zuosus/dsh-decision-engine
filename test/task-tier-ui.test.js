@@ -481,3 +481,76 @@ test("服务端自检：不可用路由与原因按档显示在对应行的 note
     page.restore();
   }
 });
+
+test("隐藏模型：标出「已在模型选择器中被隐藏」，未选的禁用，已选的仍可点取消并提示会被跳过", async () => {
+  const page = await render({
+    status: stateWith({
+      modelCatalog: {
+        ...stateWith().modelCatalog,
+        models: [
+          { provider: "strong", model: "pro", name: "Pro", route: "strong/pro", label: "Strong · Pro", efforts: ["high", "max"], hidden: true },
+          { provider: "mid", model: "std", name: "Std", route: "mid/std", label: "Mid · Std", efforts: ["low", "medium"] },
+          { provider: "mid", model: "fast", name: "Fast", route: "mid/fast", label: "Mid · Fast", efforts: ["low"], hidden: true },
+        ],
+      },
+      taskTierRegularModels: ["mid/fast", "mid/std"],
+    }),
+  });
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const criticalRow = fieldRow(section, "taskTierCriticalModels");
+    const pro = findAll(criticalRow, (node) => node.type === "button" && node.props["data-route"] === "strong/pro")[0];
+    assert.ok(pro !== undefined);
+    assert.equal(pro.props["data-hidden"], "true");
+    assert.ok(textOf(pro).join(" ").includes("已在模型选择器中被隐藏"), `已选隐藏模型应标出：${textOf(pro).join(" ")}`);
+    assert.equal(pro.props.disabled, false, "已选隐藏模型仍可点它取消");
+    assert.ok(textOf(criticalRow).join(" ").includes("strong/pro"), "已选隐藏模型应给出跳过提示");
+
+    const fast = findAll(criticalRow, (node) => node.type === "button" && node.props["data-route"] === "mid/fast")[0];
+    assert.equal(fast.props["data-hidden"], "true");
+    assert.equal(fast.props.disabled, true, "未选的隐藏模型不可新选");
+  } finally {
+    page.restore();
+  }
+});
+
+test("判定时机：选 turn-tool 后显示「什么是工具结果后可降档」的说明", async () => {
+  const page = await render({
+    status: stateWith({ taskTierTiming: "turn-tool" }),
+  });
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const explain = findAll(section, (node) => node.props?.["data-timing-explain"] === "turn-tool")[0];
+    assert.ok(explain !== undefined, "选中 turn-tool 应有解释块");
+    const text = textOf(explain).join(" ");
+    assert.ok(text.includes("工具结果后可降档"), `解释应点名该选项：${text}`);
+    assert.ok(text.includes("只允许") || text.includes("不能升"), `解释应说明只降不升：${text}`);
+    // 未选中时不应显示
+    const other = await render({ status: stateWith({ taskTierTiming: "turn" }) });
+    try {
+      assert.equal(findAll(sectionOf(other.tree, "taskTier"), (node) => node.props?.["data-timing-explain"] === "turn-tool").length, 0);
+    } finally {
+      other.restore();
+    }
+  } finally {
+    page.restore();
+  }
+});
+
+test("切换置信门槛：数字输入可编辑，修改后发出带 taskTierConfidenceFloor 的 PUT", async () => {
+  const page = await render();
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierConfidenceFloor");
+    const input = findAll(row, (node) => node.type === "input")[0];
+    assert.ok(input !== undefined);
+    assert.equal(input.props.type, "number");
+    assert.equal(input.props.value, "0.35");
+    input.props.onChange({ target: { value: "0.5" } });
+    await settle();
+    const put = page.calls.find((call) => call.method === "PUT" && call.url.endsWith("/config"));
+    assert.ok(put !== undefined);
+    assert.equal(JSON.parse(put.body).taskTierConfidenceFloor, 0.5);
+  } finally {
+    page.restore();
+  }
+});

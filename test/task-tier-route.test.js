@@ -10,7 +10,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -207,5 +207,65 @@ test("PUT /config 保存任务档位后响应里带上最新的模型目录与�
     assert.deepEqual(saved.data.taskTierInfo.invalidRoutes.critical, []);
   } finally {
     env.restore();
+  }
+});
+
+test("PUT /config 接受 taskTierConfidenceFloor 并回显；越界与非法类型被 400 拒绝", async () => {
+  const env = setup();
+  try {
+    const saved = await env.put("/config", { taskTierConfidenceFloor: 0.5 });
+    assert.equal(saved.status, 200, JSON.stringify(saved.data));
+    assert.equal(saved.data.taskTierConfidenceFloor, 0.5);
+    assert.match(readFileSync(env.configPath, "utf8"), /^taskTierConfidenceFloor: 0\.5$/m);
+    assert.equal((await env.get("/status")).data.taskTierConfidenceFloor, 0.5);
+
+    for (const bad of [1.5, -0.1, "high"]) {
+      const res = await env.put("/config", { taskTierConfidenceFloor: bad });
+      assert.equal(res.status, 400, `应拒绝 ${JSON.stringify(bad)}`);
+      assert.match(res.data.error, /taskTierConfidenceFloor/);
+    }
+    assert.equal((await env.get("/status")).data.taskTierConfidenceFloor, 0.5, "被拒绝的值不得落盘");
+  } finally {
+    env.restore();
+  }
+});
+
+test("隐藏模型：/status 的 modelCatalog 带 hidden 标记，自检把它列为 hidden 原因", async () => {
+  const home = mkdtempSync(join(tmpdir(), "dsh-tasktier-hidden-"));
+  process.env.DSH_HOME = home;
+  mkdirSync(join(home, "dsh-model-flatmap"), { recursive: true });
+  writeFileSync(join(home, "dsh-model-flatmap", "config.yaml"), "hidden:\n  - strong/pro\n");
+  const routes = {};
+  const connection = { fetch: { register(entry) { routes[entry.path] = entry; } } };
+  const ctx = {
+    logger: { info() {}, warn() {}, debug() {} },
+    on() {},
+    get(name) {
+      if (name === "connection") return connection;
+      if (name === "llm") return makeHostLlm();
+      return undefined;
+    },
+    inject(_names, fn) { fn(); },
+    plugin() {},
+    effect() {},
+  };
+  apply(ctx, {});
+  try {
+    const put = await routes["/api/decision-engine/config"].fetch({
+      method: "PUT",
+      async text() { return JSON.stringify({ taskTierCriticalModels: ["strong/pro", "mid/std"] }); },
+    });
+    assert.equal(put.status, 200);
+    const data = await put.json();
+    const pro = data.modelCatalog.models.find((item) => item.route === "strong/pro");
+    assert.equal(pro.hidden, true);
+    const std = data.modelCatalog.models.find((item) => item.route === "mid/std");
+    assert.equal(std.hidden, false);
+    assert.deepEqual(data.taskTierInfo.invalidRoutes.critical, [{ route: "strong/pro", reason: "hidden" }]);
+    assert.deepEqual(data.taskTierInfo.effortPlan.critical.routes, [{ route: "mid/std", effort: "medium" }]);
+  } finally {
+    process.env.DSH_HOME = "";
+    delete process.env.DSH_HOME;
+    rmSync(home, { recursive: true, force: true });
   }
 });
