@@ -346,7 +346,6 @@ check(
     "decisionmodels",
     "google-decisions",
     "openai-decisions",
-    "tokenhub",
   ].every((id) => (plugin.PROVIDER_IDS ?? []).includes(id)),
   `实际 ${JSON.stringify(plugin.PROVIDER_IDS)}`,
 );

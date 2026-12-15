@@ -58,7 +58,6 @@ test("内置预设齐备", () => {
       "decisionmodels",
       "google-decisions",
       "openai-decisions",
-      "tokenhub",
     ],
   );
   for (const id of PROVIDER_IDS) {
@@ -233,7 +232,6 @@ test("providerCatalog 覆盖全部 provider 且带展示信息", () => {
     "decisionModelsApiKey",
     "googleDecisionsApiKey",
     "openaiDecisionsApiKey",
-    "tokenhubApiKey",
   ]);
   // 字段必须互不相同：共用一格会导致切换 provider 时互相覆盖。
   assert.equal(new Set(fields).size, fields.length);
@@ -250,7 +248,6 @@ test("providerCatalog 覆盖全部 provider 且带展示信息", () => {
     "decisionModelsModel",
     "googleDecisionsModel",
     "openaiDecisionsModel",
-    "tokenhubModel",
   ]);
   assert.equal(new Set(modelFields).size, modelFields.length);
 });
@@ -990,12 +987,12 @@ test("Google Decisions 请求体转换为官方 REST input/questions 格式", ()
   assert.deepEqual(body.questions.depth.criteria, ["none", "some", "deep"]);
 });
 
-test("Decision Models 与 Google Decisions 在下拉清单里，tokenhub 收尾", () => {
+test("Decision Models 与 Google Decisions 在下拉清单里，openai-decisions 收尾", () => {
   const ids = [...PROVIDER_IDS];
   const index = ids.indexOf("decisionmodels");
   assert.ok(index >= 0, "provider 清单缺少 decisionmodels");
   assert.equal(ids[index + 1], "google-decisions");
-  assert.equal(ids.at(-1), "tokenhub", "tokenhub 必须收尾");
+  assert.equal(ids.at(-1), "openai-decisions", "openai-decisions 必须收尾");
   const item = providerCatalog().find((entry) => entry.id === "decisionmodels");
   assert.equal(item.label, "Decision Models");
   assert.equal(item.labelEn, "Decision Models");
