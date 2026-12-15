@@ -1,6 +1,37 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-125 插件热重载后刷新已存在的样式表，修复「选中模型仍显示蓝色背景」（2026-12-16）
+
+**背景**：DEC-123 交付后用户报告「目前选中的还是显示蓝色背景色，文字看不到。这个没有修复完全。」。排查发现 `ensureCfgSectionCss()` 只按 `document.getElementById(CFG_SECTION_STYLE_ID)` 判重：标签存在就直接 `return true`，不再更新内容。插件 HMR 换掉 JS bundle 后，页面里的旧 `<style>` 还在，旧 CSS 没有 DEC-123 的 `.de-task-tier__model` 透明背景覆盖规则，于是通用规则 `.de-settings .de-cfg__control button[aria-pressed="true"] { background: var(--de-accent) !important }` 继续把选中项涂成蓝底，而文字色也接近强调色导致看不清。该问题在 Node 渲染测试和只加载新 CSS 的 Playwright 夹具里都看不到。
+
+**决定**：`ensureCfgSectionCss()` 发现同 id 的 `<style>` 已存在时，若 `textContent !== CFG_SECTION_CSS` 就就地更新 `textContent`，内容相同则不动（保持幂等，不追加第二个标签）。新增 `test/client-decisions-view.test.js` 用例模拟「已有旧样式标签」验证会被刷新为当前 bundle 的 CSS 且不重复追加。
+
+**为什么**：热重载/重挂会保留文档里的样式标签，样式表内容必须跟着当前 bundle 走；只按 id 判重等于把第一次注入的旧 CSS 永久钉死。
+
+**验证**：新增用例实现前红、实现后绿；全量 `node --test test/` 1242/1242。
+
+**改动文件**：`lib/client-src/08-style-injection.js`、`lib/client.js`（重建）、`test/client-decisions-view.test.js`、`DECISIONS.md`。
+
+## DEC-124 思考强度内联显示在已选模型里，不再有独立的「思考强度」行（2026-12-16）
+
+**取代**: DEC-121 第 5 条「设置页那一行变成只读说明」以及 DEC-122 / DEC-123 里关于「思考强度行」的界面布局。DEC-121 的「强度按档固定推导、不是配置项」继续有效。
+
+**背景**：用户反馈「don't show `reasoning effort` as a section beneath model selection section for DEC-120. Show reasoning effort inline for each model if selected.」——每档模型组下面原本还有一个独立的「{title} · 思考强度」行，只显示策略标签和 `route → effort` 列表，既占一整行又和上面的模型选择脱节。用户希望选中某个模型时，直接在那个模型名字里看到它会用的思考强度。
+
+**决定**：
+
+1. **删掉独立的思考强度行**（`40-config-page-task-tier.js`）：`TASK_TIER_ROWS` 去掉 `effortField` / `effortMode` / `effortHint`，删除 `TASK_TIER_EFFORT_LABELS` 与 `effortInfo(tier)`；`tierRows` 从 `flatMap` 两行变回 `map` 一行，每档只剩「{title} · 模型组」。
+2. **已选模型内联显示解析后的强度**：`modelsChecklist(tier)` 从服务端 `taskTierInfo.effortPlan[tier.id].routes` 建 `route → effort` 映射；模型按钮在 `selected && resolvedEffort.has(route)` 时追加一段 `<span data-key="task-tier-model-effort">`，文本为 `t("effort: {effort}", { effort: effort ?? t("跟随默认") })`（例如 `effort: max`、`effort: 跟随默认`）。未选中的模型不显示强度，也不再重复显示该模型公布的全部 effort 清单。
+3. **强度仍是只读推导值**（DEC-121）：前端不自己推，直接读服务端 `effortPlan`；`effort: {effort}` 登记进 `T_CONFIG` 模板词典（`06-i18n-template-dictionary.js`）。
+4. **测试同步**：`task-tier-ui.test.js` 去掉对 `taskTier*Effort` 行与 `· 思考强度` 标题的断言，改为断言独立强度行不存在、已选模型内联显示 `max`、`effort: null` 显示 `跟随默认`、未选模型不显示强度；`client-ui.test.js` 的分组标签改为三档 `· 模型组`。
+
+**为什么**：思考强度是「选中这个模型之后才会发生的事」，放在模型名字里比另起一行更直接，也少一行重复的 `route → effort` 列表；未选模型不显示强度，避免每个模型都带一段用不上的噪音。
+
+**验证**：`node --test test/` **1242 通过 / 1242**（其中包含本轮新增的 `client-decisions-view` 热重载样式刷新用例，见 DEC-125）；`node scripts/build-client.mjs --check` 同步。
+
+**改动文件**：`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/06-i18n-template-dictionary.js`、`lib/client.js`（重建）、`test/task-tier-ui.test.js`、`test/client-ui.test.js`、`DECISIONS.md`。
+
 ## DEC-123 任务档位模型名只靠文字颜色区分，不要背景色块（2026-12-16）
 
 **取代**: DEC-122 第 2 条里「`fontWeight` 选中 600 / 未选 400」以及任何会被读成「背景色/字重高亮」的实现。DEC-122 的其余条款（点模型名切换、`button`、`aria-pressed`、文字色高亮/暗淡）继续有效。
