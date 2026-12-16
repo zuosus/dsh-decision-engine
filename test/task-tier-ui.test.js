@@ -119,7 +119,7 @@ function fieldRow(tree, field) {
   return findAll(tree, (node) => node.props?.["data-field"] === field)[0];
 }
 
-async function render({ status = stateWith(), decisions = decisionsWith(), slots = {} } = {}) {
+async function render({ status = stateWith(), decisions = decisionsWith(), slots = {}, locale = "zh" } = {}) {
   const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
   loadSeq += 1;
   const dataUrl = `data:text/javascript;base64,${Buffer.from(`${source}\n// task-tier-ui-${loadSeq}\n`, "utf8").toString("base64")}`;
@@ -166,7 +166,7 @@ async function render({ status = stateWith(), decisions = decisionsWith(), slots
           logger: { info() {}, warn() {} },
           locale: {
             register: () => () => {},
-            getSnapshot: () => ({ active: "zh", locales: [], revision: 1 }),
+            getSnapshot: () => ({ active: locale, locales: [], revision: 1 }),
             subscribe: () => () => {},
           },
           slots: {
@@ -550,6 +550,35 @@ test("切换置信门槛：数字输入可编辑，修改后发出带 taskTierCo
     const put = page.calls.find((call) => call.method === "PUT" && call.url.endsWith("/config"));
     assert.ok(put !== undefined);
     assert.equal(JSON.parse(put.body).taskTierConfidenceFloor, 0.5);
+  } finally {
+    page.restore();
+  }
+});
+
+test("英文界面：不可用路由的整句与每个原因都翻成英文，不留中文", async () => {
+  const page = await render({
+    status: stateWith({
+      taskTierInfo: {
+        effortPlan: {},
+        invalidRoutes: {
+          critical: [
+            { route: "sensenova-pool/glm-5.3", reason: "hidden" },
+            { route: "modelscopeai/deepseek-ai/DeepSeek-V4.1-Flash-1214", reason: "unknown-provider" },
+          ],
+          regular: [],
+          tool: [],
+        },
+      },
+    }),
+    locale: "en",
+  });
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
+    const text = textOf(row).join(" ");
+    assert.ok(text.includes("These routes are currently unavailable and were skipped"), `整句应翻译：${text}`);
+    assert.ok(text.includes("Hidden in the model picker"), `hidden 原因应翻译：${text}`);
+    assert.ok(text.includes("provider is not registered"), `unknown-provider 原因应翻译：${text}`);
+    assert.equal(/[\u4e00-\u9fff]/.test(text), false, `英文界面不应残留中文：${text}`);
   } finally {
     page.restore();
   }
