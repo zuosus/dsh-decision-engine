@@ -583,3 +583,60 @@ test("英文界面：不可用路由的整句与每个原因都翻成英文，�
     page.restore();
   }
 });
+
+
+test("强度状态徽标：未公布强度的模型显示状态，已公布的不重复标（DEC-128）", async () => {
+  const page = await render({
+    status: stateWith({
+      taskTierCriticalModels: ["strong/pro", "quiet/model"],
+      modelCatalog: {
+        ...stateWith().modelCatalog,
+        models: [
+          { provider: "strong", model: "pro", name: "Pro", route: "strong/pro", label: "Strong · Pro", efforts: ["high", "max"], effortStatus: "published" },
+          { provider: "quiet", model: "model", name: "Model", route: "quiet/model", label: "Quiet · Model", efforts: [], effortStatus: "unprobed", probeable: true },
+        ],
+      },
+      taskTierInfo: {
+        effortPlan: { critical: { mode: "highest", offered: [], routes: [{ route: "quiet/model", effort: null, defaultEffort: null, published: false }] }, regular: { mode: "default", offered: [], routes: [] }, tool: { mode: "low", offered: [], routes: [] } },
+        invalidRoutes: { critical: [], regular: [], tool: [] },
+      },
+    }),
+  });
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
+    const badges = findAll(row, (node) => node.props?.["data-effort-status"] !== undefined);
+    assert.equal(badges.length, 1, "只有未公布强度的模型需要状态徽标");
+    assert.equal(badges[0].props["data-effort-status"], "unprobed");
+    assert.ok(textOf(badges[0]).join(" ").includes("强度未探测"), textOf(badges[0]).join(" "));
+    // 「跟随默认」要区分宿主有没有声明 defaultEffort
+    const effortSpan = findAll(row, (node) => node.props?.["key"] === "task-tier-model-effort")[0];
+    assert.ok(textOf(effortSpan).join(" ").includes("未声明"), `应标出未声明：${textOf(effortSpan).join(" ")}`);
+  } finally {
+    page.restore();
+  }
+});
+
+test("跟随默认：宿主声明了 defaultEffort 时显示具体档位（DEC-128）", async () => {
+  const page = await render({
+    status: stateWith({
+      taskTierRegularModels: ["mid/std"],
+      taskTierInfo: {
+        effortPlan: {
+          critical: { mode: "highest", offered: [], routes: [] },
+          regular: { mode: "default", offered: ["low", "medium"], routes: [{ route: "mid/std", effort: null, defaultEffort: "medium", published: true }] },
+          tool: { mode: "low", offered: [], routes: [] },
+        },
+        invalidRoutes: { critical: [], regular: [], tool: [] },
+      },
+    }),
+  });
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierRegularModels");
+    const effortSpan = findAll(row, (node) => node.props?.["key"] === "task-tier-model-effort")[0];
+    const text = textOf(effortSpan).join(" ");
+    assert.ok(text.includes("medium"), `应显示宿主声明的默认档：${text}`);
+    assert.ok(!text.includes("未声明"), `不应说未声明：${text}`);
+  } finally {
+    page.restore();
+  }
+});

@@ -1,6 +1,39 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-128 宿主未公布思考强度的路由：探测、缓存与回流声明层（2026-12-16）
+
+**背景**：用户报告「除了 workbuddy/deepseek 的 reasoning effort 是 max 外，其他所有任务档位里选择的模型 reasoning effort 都是跟随默认」，不符合「关键任务用最高强度、常规用默认、工具优先 off/low」的要求。排查结论：任务档位的按档推导（DEC-121）本身正确，缺口在于**很多 provider 的适配器根本不公布 `reasoning.efforts`**——多模型代理无法离线得知每个模型接受哪些档位，目录来自上游 `/v1/models` 时上游也从不声明推理能力。宿主 `resolveCallWithInfo` 在请求前就用这份元数据做本地校验（`reasoning === undefined` 时任何显式强度直接抛 `UNSUPPORTED_REASONING_EFFORT`），所以未公布的强度**根本发不出去**，推导只能退回默认。
+
+**决定**：
+
+1. **一条不变式**：`resolvedEffortsOf()` 只认宿主当前公布的清单，本地证据永不参与推导。`pickTierEffort` 的输入不变，缓存过期在结构上不可能变成请求失败——最坏退回今天的行为。证据只做三件事：判断值不值得探测、生成回写提案、给界面一句话结论。
+2. **四种能力通用判定**（不认任何具体 provider）：`published`（`resolveModelInfo().reasoning.efforts` 非空）、`declarable`（在 `llm.listConfigurableProviders()` 里且有 `settingsNs`）、`probeable`（能拿到 `defaultBaseURL` 与 `nativeAuth.env` 经 `credentials.resolve`）、`inapplicable`（三者皆无 → 只能跟随默认，不探测不提示）。由 `classifyProviderCapabilities` / `classifyRouteCapabilities` 实现。
+3. **证据分级**：`confirmed`（200 且 `usage.reasoning_tokens > 0`）、`accepted-no-op`（200 但无推理 token，可能被网关 clamp）、`rejected`（4xx 且错误指向强度字段）、`unknown`（429/5xx，**不是证据**，永不覆盖已有结论）。`mergeEvidence` 按时间覆盖且 `unknown` 被挡住。
+4. **哨兵优先探测**：先故意发一个非法强度，很多上游会在 400 里回显完整合法枚举——一次调用换整张词表，比逐档试省得多。`extractEffortEnum()` 只认触发词后的列表段，候选须是单个 token，少于 2 个返回空（避免把散文残片当词表）。回显到词表时以它为准（含 ladder 之外的拼写如 `none`）。
+5. **本地存储**：`$DSH_HOME/plugins/dsh-decision-engine/effort-vocabulary.json`，数组 + 显式字段（模型 id 含 `/`，NUL 键不可读）。损坏/缺失 fail-open 按空处理；原子落盘（tmp + rename）；TTL 14 天，过期降级为 `stale`。新鲜度取 `probedAt` 与逐档证据 `at` 的最大值——单条观察不写 `probedAt`，只看它会误判刚观察到的结论为过期。
+6. **回流走 `settings.mutate`**：写 `providers.<id>.modelOverrides.<model>.reasoningEfforts`（**不是**改 `models[]` 数组，合并干净、不破坏用户原有条目），带 `expectedRevision` 做 CAS，冲突**原样报错、绝不重试**——重试等于用旧证据盖掉别人（可能是用户手改）的新值。只对 `declarable` 路由开放；不写 `reasoningEfforts: false`（那是「确定没有档位」的哨兵，误写会把能思考的模型降级）。
+7. **只在用户触发时出网**：`POST /effort-probe` 与 `POST /effort-declare`，探测前弹确认框说明「最多 9 次最小请求、消耗你自己的额度」。探测请求是合成 prompt（`max_tokens: 1`），不带任何会话内容。`fetchImpl` 必须注入，缺省直接抛错，绝不回落 `globalThis.fetch`。
+8. **界面**：模型目录为每个模型带 `effortStatus` / `defaultEffort` / `declarable` / `probeable`；设置页对「宿主未公布强度」的已选模型显示状态徽标（强度未探测 / 已探测待应用 / 已接受未验证 / 无可用强度 / 证据已过期 / 只能跟随默认），并给出「探测思考强度」「写入声明层」两个按钮。已公布的路由不重复标徽标，避免噪音。
+9. **「跟随默认」的两种含义**：宿主在 `resolveCallWithInfo` 里把 `reasoning.defaultEffort` **物化**进请求，所以「跟随默认」可能是「按宿主声明的 max 发」或「完全不发、由适配器决定」。界面区分显示「跟随默认（宿主声明 max）」与「跟随默认（未声明）」。
+10. **文件尺寸**：`40-config-page-task-tier.js` 加完功能后 560 行超预算，按职责拆出 `43-config-page-effort-actions.js`（状态标签 + 补齐动作区块），40 号回落到 459 行。
+
+**为什么**：
+
+- **为什么不靠「使用中被动学习」扩张词表**：宿主预校验决定了未公布的强度连请求都发不出去，业务流量里永远观察不到「未公布档位其实可用」。被动观察只能发现「已公布档位被上游拒绝」这类谎报，扩张必须靠主动探测或错误回显。
+- **为什么缓存不参与推导**：一旦参与，探测结论过期就变成「切过去 → 下一个请求必然失败」。把证据挡在推导之外，最坏情况等于今天。
+- **为什么不自动跑探测**：探测真实消耗用户额度，且会在用户不知情时改变所有会话的请求行为；回流改配置文件更应显式确认。
+- **为什么用 `settings.mutate` 而不是改 `cordis.patch.yml`**：patch 文件的所有者是用户/安装器，插件不写它；`settings.mutate` 是宿主给配置面的同一条落盘路径，自带 schema 校验与 revision。
+- **为什么 `accepted-no-op` 单独一级**：200 不等于真生效，很多网关静默忽略或 clamp。把它当 confirmed 会回流一个实际无效的档位。
+
+**验证**：
+
+- 新增 `test/effort-vocabulary.test.js`（18）、`test/effort-vocabulary-store.test.js`（7）、`test/effort-probe.test.js`（14）、`test/effort-probe-service.test.js`（11），全部用注入 `fetchImpl` / 临时目录，零出网。
+- `test/task-tier-catalog.test.js` 追加 `defaultEffort`/`effortStatus`/`declarable`/`probeable` 与 pending/none/unprobed 用例；`test/task-tier-route.test.js` 追加 `/effort-probe`（published 跳过、缺参 400、坏 JSON 400）与 `/effort-declare`（无证据拒绝）用例；`test/task-tier-ui.test.js` 追加状态徽标与「跟随默认」区分用例（17）。
+- 全量 `node --test test/` **1318 通过 / 1318**；`node scripts/build-client.mjs --check` 同步；`node scripts/verify-wiring.mjs` 通过。`NODE_DEBUG=http2` 计数与 main 基线一致（无新增出网）。
+
+**改动文件**：`lib/effort-vocabulary.js`（新增）、`lib/effort-vocabulary-store.js`（新增）、`lib/effort-probe.js`（新增）、`lib/effort-probe-service.js`（新增）、`lib/model-catalog.js`、`lib/adapters/task-tier.js`、`lib/index.js`、`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/43-config-page-effort-actions.js`（新增）、`lib/client-src/32-config-page-save.js`、`lib/client-src/39-config-page-render.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client-src/06-i18n-template-dictionary.js`、`lib/client.js`（重建）、新增与更新的测试、`README.md`、`README.zh.md`、`DECISIONS.md`。
+
 ## DEC-127 不可用路由提示的原因逐段过词典，修复英文界面残留中文括号注释（2026-12-16）
 
 **背景**：DEC-126 交付后用户在英文界面看到「These routes are currently unavailable and were skipped: sensenova-pool/glm-5.3（已在模型选择器中被隐藏）, modelscopeai/…（provider 未注册）」。`invalidNote` 先把 `route（原因）` 拼成**一整段**塞进 `t("以下路由当前不可用，已跳过：{routes}")` 的参数：模板本身命中 `T_CONFIG`，但拼好的参数不是任何词典条目的整段，`t()` 对参数只做逐段 `tr()`，那句中文注释没有独立条目，于是漏进英文界面。`i18n-coverage` 只扫源码字面量，扫不出运行期拼接。

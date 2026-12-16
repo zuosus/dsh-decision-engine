@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 
 import { readModelCatalog, createModelCatalogReader, formatCatalogRoute } from "../lib/model-catalog.js";
+import { createVocabularyStore } from "../lib/effort-vocabulary-store.js";
 
 const LLM = {
   listProviders: () => [{ id: "p1", name: "Provider One" }, { id: "p2", name: "Provider Two" }],
@@ -176,6 +177,55 @@ test("readModelCatalog：没有可见性读取器时默认按 flatmap 配置判�
     assert.deepEqual(result.models.map((m) => m.hidden), [false, false, false]);
     if (previous === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previous;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("readModelCatalog：带出宿主声明的 defaultEffort 与强度状态（DEC-128）", async () => {
+  const llm = {
+    listProviders: () => [{ id: "p" }],
+    async listModels() { return [{ id: "pub", name: "Pub" }, { id: "quiet", name: "Quiet" }]; },
+    async resolveModelInfo(provider, model) {
+      if (model === "pub") return { reasoning: { efforts: [{ id: "low" }, { id: "max" }], defaultEffort: "max" } };
+      return {};
+    },
+    listConfigurableProviders: () => [],
+  };
+  const dir = mkdtempSync(join(tmpdir(), "dsh-catalog-effort-"));
+  try {
+    const vocabulary = createVocabularyStore({ dir });
+    const result = await readModelCatalog(makeCtx(llm), { vocabulary });
+    const pub = result.models.find((m) => m.model === "pub");
+    const quiet = result.models.find((m) => m.model === "quiet");
+    assert.equal(pub.defaultEffort, "max");
+    assert.equal(pub.effortStatus, "published");
+    assert.equal(quiet.defaultEffort, undefined);
+    // quiet 无强度、provider 不可声明不可探测 → 不适用
+    assert.equal(quiet.effortStatus, "inapplicable");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("readModelCatalog：有词汇表正向证据时状态为 pending，探测完成但全被拒时为 none", async () => {
+  const llm = {
+    listProviders: () => [{ id: "p" }],
+    async listModels() { return [{ id: "a" }, { id: "b" }, { id: "c" }]; },
+    async resolveModelInfo() { return {}; },
+    listConfigurableProviders: () => [{ provider: "p", settingsNs: "ns", defaultBaseURL: "https://x/v1", nativeAuth: { env: [] } }],
+  };
+  const dir = mkdtempSync(join(tmpdir(), "dsh-catalog-effort2-"));
+  try {
+    const vocabulary = createVocabularyStore({ dir, now: () => 5000 });
+    vocabulary.record("p", "a", { effort: "max", grade: "confirmed", at: 5000 });
+    vocabulary.recordProbeResult("p", "b", { probed: [{ effort: "max", grade: "rejected" }] });
+    const result = await readModelCatalog(makeCtx(llm), { vocabulary });
+    assert.equal(result.models.find((m) => m.model === "a").effortStatus, "pending");
+    assert.equal(result.models.find((m) => m.model === "b").effortStatus, "none");
+    // c 没探测过 → unprobed
+    assert.equal(result.models.find((m) => m.model === "c").effortStatus, "unprobed");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

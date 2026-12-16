@@ -491,21 +491,18 @@ test("inspectTaskTierGroups：给出每档推导出的强度与无效路由原�
     taskTierToolModels: ["cheap/flash"],
   });
   const info = await inspectTaskTierGroups(makeCtx(), cfg);
-  assert.deepEqual(info.effortPlan.critical, {
-    mode: "highest",
-    offered: ["high", "max"],
-    routes: [{ route: "strong/pro", effort: "max" }],
-  });
-  assert.deepEqual(info.effortPlan.regular, {
-    mode: "default",
-    offered: ["low", "medium"],
-    routes: [{ route: "mid/std", effort: null }],
-  });
-  assert.deepEqual(info.effortPlan.tool, {
-    mode: "low",
-    offered: ["off", "low"],
-    routes: [{ route: "cheap/flash", effort: "off" }],
-  });
+  // DEC-128 起每条 route 额外带 defaultEffort / published（展示用），
+  // 这里只钉推导结果（mode / offered / effort）。
+  const routesOf = (tier) => info.effortPlan[tier].routes.map((r) => ({ route: r.route, effort: r.effort }));
+  assert.deepEqual(info.effortPlan.critical.mode, "highest");
+  assert.deepEqual(info.effortPlan.critical.offered, ["high", "max"]);
+  assert.deepEqual(routesOf("critical"), [{ route: "strong/pro", effort: "max" }]);
+  assert.deepEqual(info.effortPlan.regular.mode, "default");
+  assert.deepEqual(info.effortPlan.regular.offered, ["low", "medium"]);
+  assert.deepEqual(routesOf("regular"), [{ route: "mid/std", effort: null }]);
+  assert.deepEqual(info.effortPlan.tool.mode, "low");
+  assert.deepEqual(info.effortPlan.tool.offered, ["off", "low"]);
+  assert.deepEqual(routesOf("tool"), [{ route: "cheap/flash", effort: "off" }]);
   // 无效路由只剩三种「模型本身」的原因，不再有 effort-unsupported。
   assert.deepEqual(info.invalidRoutes.critical, [
     { route: "ghost/model", reason: "unknown-provider" },
@@ -570,8 +567,16 @@ test("inspectTaskTierGroups：隐藏路由归为 hidden 原因，不进入 effor
   });
   const info = await inspectTaskTierGroups(makeCtx(), cfg, { visibility: stubVisibility(["strong/pro"]) });
   assert.deepEqual(info.invalidRoutes.critical, [{ route: "strong/pro", reason: "hidden" }]);
-  assert.deepEqual(info.effortPlan.critical.routes, [{ route: "mid/std", effort: "medium" }]);
-  assert.deepEqual(info.effortPlan.regular.routes, [{ route: "mid/std", effort: null }]);
+  // DEC-128 给每条 route 补了 defaultEffort（宿主声明的默认档）与 published（是否公布强度），
+  // 这里只断言推导结果本身，避免把展示字段也钉进这条用例。
+  assert.deepEqual(
+    info.effortPlan.critical.routes.map((r) => ({ route: r.route, effort: r.effort })),
+    [{ route: "mid/std", effort: "medium" }],
+  );
+  assert.deepEqual(
+    info.effortPlan.regular.routes.map((r) => ({ route: r.route, effort: r.effort })),
+    [{ route: "mid/std", effort: null }],
+  );
 });
 
 test("手动选择模型后本轮不再抢：新会话首次手动选择不切、不 reject，下一轮恢复自动路由", async () => {

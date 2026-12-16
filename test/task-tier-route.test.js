@@ -49,6 +49,13 @@ function setup(options = {}) {
       });
       return { status: res.status, data: await res.json() };
     },
+    async post(path, body) {
+      const res = await routes[`/api/decision-engine${path}`].fetch({
+        method: "POST",
+        async text() { return JSON.stringify(body); },
+      });
+      return { status: res.status, data: await res.json() };
+    },
     restore() {
       process.env.DSH_HOME = "";
       delete process.env.DSH_HOME;
@@ -202,7 +209,7 @@ test("PUT /config 保存任务档位后响应里带上最新的模型目录与�
     assert.deepEqual(saved.data.taskTierInfo.effortPlan.critical, {
       mode: "highest",
       offered: ["high", "max"],
-      routes: [{ route: "strong/pro", effort: "max" }],
+      routes: [{ route: "strong/pro", effort: "max", defaultEffort: null, published: true }],
     });
     assert.deepEqual(saved.data.taskTierInfo.invalidRoutes.critical, []);
   } finally {
@@ -262,10 +269,58 @@ test("隐藏模型：/status 的 modelCatalog 带 hidden 标记，自检把它�
     const std = data.modelCatalog.models.find((item) => item.route === "mid/std");
     assert.equal(std.hidden, false);
     assert.deepEqual(data.taskTierInfo.invalidRoutes.critical, [{ route: "strong/pro", reason: "hidden" }]);
-    assert.deepEqual(data.taskTierInfo.effortPlan.critical.routes, [{ route: "mid/std", effort: "medium" }]);
+    assert.deepEqual(
+      data.taskTierInfo.effortPlan.critical.routes.map((r) => ({ route: r.route, effort: r.effort })),
+      [{ route: "mid/std", effort: "medium" }],
+    );
   } finally {
     process.env.DSH_HOME = "";
     delete process.env.DSH_HOME;
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+
+test("POST /effort-probe：published 路由跳过、缺参 400、不可探测标 inapplicable（DEC-128）", async () => {
+  const env = setup({ llm: makeHostLlm() });
+  try {
+    const missing = await env.post("/effort-probe", { provider: "strong" });
+    assert.equal(missing.status, 400);
+    assert.equal(missing.data.error, "missing-route");
+    // strong/pro 在 makeHostLlm 里公布了 high/max → published，直接跳过、不发请求。
+    const published = await env.post("/effort-probe", { provider: "strong", model: "pro" });
+    assert.equal(published.status, 200);
+    assert.equal(published.data.skipped, "published");
+    // cheap/flash 也公布了 off/low → published。
+    const flash = await env.post("/effort-probe", { provider: "cheap", model: "flash" });
+    assert.equal(flash.data.skipped, "published");
+  } finally {
+    env.restore();
+  }
+});
+
+test("POST /effort-declare：无证据时拒绝，不写声明层（DEC-128）", async () => {
+  const env = setup({ llm: makeHostLlm() });
+  try {
+    const result = await env.post("/effort-declare", { provider: "strong", model: "pro" });
+    assert.equal(result.status, 200);
+    assert.equal(result.data.ok, false);
+    assert.equal(result.data.error, "no-evidence");
+  } finally {
+    env.restore();
+  }
+});
+
+test("POST /effort-probe：坏 JSON 被 400 拒绝（DEC-128）", async () => {
+  const env = setup({ llm: makeHostLlm() });
+  try {
+    const res = await env.routes["/api/decision-engine/effort-probe"].fetch({
+      method: "POST",
+      async text() { return "not json"; },
+    });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error, "bad-json");
+  } finally {
+    env.restore();
   }
 });
