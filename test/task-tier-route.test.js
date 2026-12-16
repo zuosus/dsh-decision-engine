@@ -38,6 +38,7 @@ function setup(options = {}) {
   return {
     routes,
     configPath,
+    home,
     async get(path) {
       const res = await routes[`/api/decision-engine${path}`].fetch({ method: "GET" });
       return { status: res.status, data: await res.json() };
@@ -320,6 +321,118 @@ test("POST /effort-probe：坏 JSON 被 400 拒绝（DEC-128）", async () => {
     });
     assert.equal(res.status, 400);
     assert.equal((await res.json()).error, "bad-json");
+  } finally {
+    env.restore();
+  }
+});
+
+// ---------------------------------------------------------------- 额度耗尽冷却（DEC-129）
+
+/**
+ * 直接把一条冷却记录写进插件数据目录。
+ *
+ * 走磁盘而不是内部 API：这是「进程重启后仍然生效」这条承诺的唯一验证方式，
+ * 也是用户真实遇到的场景（今天 419，明天重启 DSH 仍然不该再选它）。
+ */
+function seedCooldown(home, entries) {
+  const dir = join(home, "plugins", "dsh-decision-engine");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "model-cooldown.json"), JSON.stringify({ version: 1, entries }));
+}
+
+test("/status 下发 modelCooldown：带路由、剩余毫秒与诊断字段（DEC-129）", async () => {
+  const env = setup({ llm: makeHostLlm() });
+  try {
+    const until = Date.now() + 3 * 60 * 60 * 1000;
+    seedCooldown(env.home, [
+      { provider: "cheap", model: "flash", at: Date.now(), until, hits: 2, status: 419, code: "HTTP_419", message: "insufficient balance" },
+      // 已过期的那条不该出现。
+      { provider: "strong", model: "pro", at: 0, until: Date.now() - 1000, hits: 1 },
+    ]);
+    const status = await env.get("/status");
+    assert.equal(status.status, 200);
+    const list = status.data.modelCooldown;
+    assert.ok(Array.isArray(list), "应下发 modelCooldown 数组");
+    assert.equal(list.length, 1, "过期记录不该下发");
+    assert.equal(list[0].route, "cheap/flash");
+    assert.equal(list[0].hits, 2);
+    assert.equal(list[0].status, 419);
+    assert.equal(list[0].message, "insufficient balance");
+    assert.ok(list[0].remainingMs > 0 && list[0].remainingMs <= 3 * 60 * 60 * 1000, `剩余毫秒应约为 3 小时：${list[0].remainingMs}`);
+  } finally {
+    env.restore();
+  }
+});
+
+test("/status：冷却中的路由在 taskTierInfo.invalidRoutes 里报 cooldown（DEC-129）", async () => {
+  const env = setup({ llm: makeHostLlm() });
+  try {
+    await env.put("/config", { taskTierCriticalModels: ["cheap/flash"], taskTierRegularModels: [], taskTierToolModels: [] });
+    seedCooldown(env.home, [{ provider: "cheap", model: "flash", at: Date.now(), until: Date.now() + 60_000, hits: 1 }]);
+    const status = await env.get("/status");
+    const invalid = status.data.taskTierInfo?.invalidRoutes?.critical ?? [];
+    const hit = invalid.find((item) => item.route === "cheap/flash");
+    assert.ok(hit !== undefined, `应报 cooldown：${JSON.stringify(invalid)}`);
+    assert.equal(hit.reason, "cooldown");
+    assert.ok(hit.remainingMs > 0, "应带剩余毫秒供界面显示");
+    // 冷却路由不进 effortPlan（否则界面会以为它仍会被使用）。
+    assert.deepEqual(status.data.taskTierInfo.effortPlan.critical.routes, []);
+  } finally {
+    env.restore();
+  }
+});
+
+test("POST /model-cooldown-clear：解除单条路由，只解这一条（DEC-129）", async () => {
+  const env = setup({ llm: makeHostLlm() });
+  try {
+    seedCooldown(env.home, [
+      { provider: "cheap", model: "flash", at: Date.now(), until: Date.now() + 60_000, hits: 1 },
+      { provider: "strong", model: "pro", at: Date.now(), until: Date.now() + 60_000, hits: 1 },
+    ]);
+    const result = await env.post("/model-cooldown-clear", { provider: "cheap", model: "flash" });
+    assert.equal(result.status, 200);
+    assert.equal(result.data.ok, true);
+    assert.equal(result.data.cleared, 1);
+    const routes = result.data.modelCooldown.map((item) => item.route);
+    assert.deepEqual(routes, ["strong/pro"], "只解一条，另一条仍在");
+  } finally {
+    env.restore();
+  }
+});
+
+test("POST /model-cooldown-clear：空 body 清空全部；只给一半返回 400（DEC-129）", async () => {
+  const env = setup({ llm: makeHostLlm() });
+  try {
+    seedCooldown(env.home, [
+      { provider: "cheap", model: "flash", at: Date.now(), until: Date.now() + 60_000, hits: 1 },
+      { provider: "strong", model: "pro", at: Date.now(), until: Date.now() + 60_000, hits: 1 },
+    ]);
+    // 只给 provider：既不是单条解除也不是全部解除 → 坏请求。
+    const partial = await env.post("/model-cooldown-clear", { provider: "cheap" });
+    assert.equal(partial.status, 400);
+    assert.equal(partial.data.error, "missing-route");
+
+    const all = await env.post("/model-cooldown-clear", {});
+    assert.equal(all.status, 200);
+    assert.equal(all.data.cleared, 2);
+    assert.deepEqual(all.data.modelCooldown, []);
+  } finally {
+    env.restore();
+  }
+});
+
+test("POST /model-cooldown-clear：坏 JSON 被 400 拒绝，且不动磁盘（DEC-129）", async () => {
+  const env = setup({ llm: makeHostLlm() });
+  try {
+    seedCooldown(env.home, [{ provider: "cheap", model: "flash", at: Date.now(), until: Date.now() + 60_000, hits: 1 }]);
+    const res = await env.routes["/api/decision-engine/model-cooldown-clear"].fetch({
+      method: "POST",
+      async text() { return "not json"; },
+    });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error, "bad-json");
+    const status = await env.get("/status");
+    assert.equal(status.data.modelCooldown.length, 1, "坏请求不得改动冷却表");
   } finally {
     env.restore();
   }

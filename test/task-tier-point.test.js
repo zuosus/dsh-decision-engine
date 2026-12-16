@@ -667,3 +667,106 @@ test("低置信答案 → keep，不切模型；置信度足够才切", async ()
   assert.deepEqual(await ctxHigh.listener("agent/pre-step")(payloadOf(agentHigh, { messages: [msg] }), nextEnter(payloadOf(agentHigh, { messages: [msg] }))), { kind: "reject" });
   assert.equal(agentHigh.selectCalls.length, 1);
 });
+
+// ---------------------------------------------------------------- 额度耗尽冷却
+
+/** 一个假的冷却查询器：按 `provider/model` 命中即冷却。 */
+const stubCooldown = (coolingRoutes = []) => {
+  const cooling = new Set(coolingRoutes);
+  return {
+    isCoolingDown: (provider, model) => cooling.has(`${provider}/${model}`),
+    remaining: (provider, model) => (cooling.has(`${provider}/${model}`) ? 3 * 60 * 60 * 1000 : 0),
+  };
+};
+
+test("冷却中的路由不进候选：额度耗尽的路由不会被选中，候选只留其余路由", async () => {
+  const cfg = baseCfg();
+  const { runner, calls } = makeRunner({ cfg, answers: () => ({ route: choice("r0") }) });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, {
+    ...deps(runner, cfg),
+    visibility: stubVisibility(),
+    cooldown: stubCooldown(["strong/pro"]),
+  });
+  const agent = makeAgent(makeSession());
+  const message = userMessage("m-1", "架构改造");
+  const payload = payloadOf(agent, { messages: [message], modelSelection: { provider: "mid", model: "fast" } });
+  assert.deepEqual(await ctx.listener("agent/pre-step")(payload, nextEnter(payload)), { kind: "reject" });
+  assert.deepEqual(
+    calls[0].input.candidates.map((c) => `${c.provider}/${c.model}`),
+    ["mid/std", "cheap/flash"],
+    "余额耗尽的 strong/pro 不应进入候选",
+  );
+  assert.deepEqual(agent.selectCalls[0], { provider: "mid", model: "std" });
+});
+
+test("全部候选都在冷却 → 不询问、不切换、不 reject（保持当前模型）", async () => {
+  const cfg = baseCfg();
+  const { runner, calls } = makeRunner({ cfg, answers: () => ({ route: choice("r0") }) });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, {
+    ...deps(runner, cfg),
+    visibility: stubVisibility(),
+    cooldown: stubCooldown(["strong/pro", "mid/std", "cheap/flash"]),
+  });
+  const agent = makeAgent(makeSession());
+  const message = userMessage("m-1", "继续");
+  const payload = payloadOf(agent, { messages: [message] });
+  assert.equal((await ctx.listener("agent/pre-step")(payload, nextEnter(payload))).kind, "enter");
+  assert.equal(calls.length, 0, "全部额度耗尽时不该再问决策模型");
+  assert.equal(agent.selectCalls.length, 0, "也不该切换");
+  assert.equal(agent.followupCalls.length, 0, "更不该 reject 重排");
+});
+
+test("冷却到期后自动回到候选（不缓存「不可用」这个结论）", async () => {
+  const cfg = baseCfg();
+  let cooling = true;
+  const toggle = { isCoolingDown: () => cooling, remaining: () => (cooling ? 1000 : 0) };
+  const { runner, calls } = makeRunner({ cfg, answers: () => ({ route: choice("r0") }) });
+  const ctx = makeCtx();
+  mountTaskTierPoint(ctx, { ...deps(runner, cfg), visibility: stubVisibility(), cooldown: toggle });
+  const agent = makeAgent(makeSession());
+  const message = userMessage("m-1", "架构");
+  const payload = payloadOf(agent, { messages: [message] });
+  await ctx.listener("agent/pre-step")(payload, nextEnter(payload));
+  assert.equal(calls.length, 0, "冷却中：不问");
+
+  cooling = false;
+  const later = payloadOf(agent, { turn: 2, messages: [userMessage("m-2", "架构")] });
+  await ctx.listener("agent/pre-step")(later, nextEnter(later));
+  assert.equal(calls.length, 1, "到期后应重新参与候选");
+});
+
+test("inspectTaskTierGroups：冷却路由归为 cooldown 原因并带剩余毫秒，不进入 effortPlan", async () => {
+  const cfg = baseCfg({
+    taskTierCriticalModels: ["strong/pro", "mid/std"],
+    taskTierRegularModels: ["mid/std"],
+    taskTierToolModels: ["cheap/flash"],
+  });
+  const info = await inspectTaskTierGroups(makeCtx(), cfg, {
+    visibility: stubVisibility(),
+    cooldown: stubCooldown(["strong/pro"]),
+  });
+  assert.deepEqual(info.invalidRoutes.critical, [
+    { route: "strong/pro", reason: "cooldown", remainingMs: 3 * 60 * 60 * 1000 },
+  ]);
+  assert.deepEqual(
+    info.effortPlan.critical.routes.map((r) => ({ route: r.route, effort: r.effort })),
+    [{ route: "mid/std", effort: "medium" }],
+  );
+  // 没有冷却的路由不出现 cooldown 原因。
+  assert.deepEqual(info.invalidRoutes.regular, []);
+});
+
+test("隐藏优先于冷却：同时隐藏且冷却的路由只报 hidden（用户该先取消隐藏）", async () => {
+  const cfg = baseCfg({
+    taskTierCriticalModels: ["strong/pro"],
+    taskTierRegularModels: ["mid/std"],
+    taskTierToolModels: [],
+  });
+  const info = await inspectTaskTierGroups(makeCtx(), cfg, {
+    visibility: stubVisibility(["strong/pro"]),
+    cooldown: stubCooldown(["strong/pro"]),
+  });
+  assert.deepEqual(info.invalidRoutes.critical, [{ route: "strong/pro", reason: "hidden" }]);
+});
