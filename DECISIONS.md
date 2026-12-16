@@ -1,6 +1,47 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-129 额度耗尽的路由记进本地冷却表，24 小时内不再被选中（2026-12-16）
+
+**背景**：用户要求「新的 task tier 功能，在选择模型的时候，要避免已经碰到 `419/insufficient balance` 这种 credit/balance 耗尽的模型。需要等待 24 小时后才允许重新尝试遇到这样对象的模型，所以本地需要记录对应的信息」。
+
+现状是一个**反复踩坑的闭环**：任务档位按任务类别在模型组里挑一条并 `agent.model.select()`，子代理模型选择也会在多条授权路由里挑一条。只要其中某条路由的账号余额耗尽，这两处都会继续把它当合法候选——挑中即失败，用户看到的是「模型切过去了，请求立刻报错」，还得手动改回来；下一次判定又会再挑它。余额耗尽不是限流，几分钟不会好，一天内几乎必然重复。
+
+**决定**：
+
+1. **只认「余额耗尽」，不认限流。** 判定顺序固定为「否决项 → 状态码 → 额度 code → 文案」：
+   - 否决项 `RATE_LIMIT` / `AUTH` / `ABORTED` 命中即判「不是余额耗尽」，**压过文案匹配**（网关常把「限流」与「检查余额」写进同一句，按文案会误锁一整天）；
+   - `status ∈ {402, 419}` → 是（419 是网关对 credit 用尽的自定义码，402 是欠费标准语义）；
+   - `code ∈ {QUOTA, ACCOUNT_QUOTA}` → 是（宿主 `dsh-llm` 的 `isQuotaExceededError()` 已把 `insufficient_quota` / `insufficient_balance` / `out of credits` 归一成 `QUOTA`）；
+   - 文案命中 `insufficient[\s_-]*(quota|balance|credits?)` 等 → 是。
+   **刻意不含裸 429**：OpenAI 的额度不足是 `429 + insufficient_quota`（由 code/文案判），而限流也是 429（必须排除）。401/403、5xx、`TIMEOUT`/`TRANSPORT` 一律不算——它们与余额无关，锁 24 小时会掩盖真正的配置问题。
+2. **24 小时滚动续期**：`until = 最近一次命中 + 24h`，不是「首次命中后满 24 小时就放行」。23 小时后再撞一次说明它仍未恢复，从那一刻重新计时才符合「再给它一天」；从首次算会让 23:59 的失败在 1 分钟后被忘掉。边界取严格大于（`now === until` 即放行）。
+3. **落盘在插件数据目录**：`$DSH_HOME/plugins/dsh-decision-engine/model-cooldown.json`（与 `telemetry.jsonl`、`effort-vocabulary.json` 同处）。数组 + 显式字段（模型 id 可能含 `/`，NUL 键不可读）。原子写（tmp + rename）、整行过 `maskSecrets`（错误原文可能带 key）、损坏/缺失 fail-open 按空表、读时 prune 过期条目。**进程重启后仍然生效**——「等 24 小时」不能因为重启就忘掉。
+4. **多进程共用同一家目录**：桌面端与 CLI 可能同时开着。store 按 mtime+size 判断文件是否被别的进程改过，需要时重读；写入后立刻更新指纹。否则 A 进程记的冷却 B 看不见，B 写一次还会覆盖掉 A 的记录。
+5. **采集挂在 `agent/request-error`**：这是宿主的官方恢复扩展点，payload 带归一化好的 `LlmFailure`（含 `code`/`status`）与 `provider`。三条硬约束：**永远 `next()` 并原样返回下游结论**（`dsh-llm-retry` 就在这条链上，抢答会让宿主的重试策略静默失效）、**绝不抛**（记账失败只记 telemetry，不能把「记一笔」升级成「请求失败」）、**model 只能从 `session.requestHeader().config` 取**（payload 只有 provider；取不到就不记——宁可漏记，也不锁错模型）。不用 `llm/stream` 包装：那层拿不到 session，也就拿不到 model。
+6. **两处过滤，口径一致**：任务档位 `collectCandidates()` 与子代理 `collectCandidates()` 都跳过冷却中的路由。**但 lead 当前路由例外**：子代理候选里它由 `withCurrent()` 在过滤之后补回，因为「继承 lead 的模型」必须永远是合法选项，否则模型被迫换到别处。候选全部冷却时**不问决策模型、不切换、不 reject**（与既有「没有可选项就不判」同一条规矩）。冷却查询器是**可选依赖**：没提供时行为与改动前完全一致。
+7. **界面**：`/status` 下发 `modelCooldown`（路由 + `remainingMs` + `hits` + 状态码/code/文案），`taskTierInfo.invalidRoutes` 增加 `cooldown` 原因并带 `remainingMs`（放在 `hidden` 之后——两者同时命中时报 `hidden` 更有指导性，因为「取消隐藏」是用户能立刻做的动作）。设置页模型按钮带 `data-cooling` 徽标与剩余时间，冷却中**不可新选**（已选的保留并可点它取消，与隐藏模型同一套交互）；独立的「冷却区块」列出每条并给解除按钮。`POST /model-cooldown-clear`：`{provider, model}` 解一条、空 body 解全部、只给一半返回 400（免得用户以为解掉了）。
+8. **解除入口**：用户充值后不必干等满 24 小时。解除后立刻重算档位自检并 `applyServerState`，否则点了按钮却看到旧徽标，会以为没生效。
+
+**为什么**：
+
+- **为什么不只按状态码 419**：只认 419 会漏掉 OpenAI 这类「429 + insufficient_quota」的最常见形态；只按 429 又会把限流锁一整天。结构化字段优先、文案兜底、否决项压顶，是唯一同时避开两个方向的写法。
+- **为什么采集不参与重试决定**：重试是 `dsh-llm-retry` 的职责。本插件只记事实，抢答等于替别人做决定，而且会静默改掉既有行为。
+- **为什么 model 取不到就不记**：锁错模型的代价（一整天用不上一条好路由）远大于漏记一条。等下一次失败，header 就是正确的了。
+- **为什么冷却不参与「当前模型」的判断**：用户手动选的模型即使冷却中也该照常生效——本插件只影响**自动挑选**，不替用户改会话。这与 DEC-126「手动选择后本轮不抢」是同一条边界。
+- **为什么冷却表要跨重启**：这正是需求的原话（「等待 24 小时后才允许重新尝试」）。只在内存里记，重启就忘，等于没有。
+
+**验证**：
+
+- 新增 `test/model-cooldown.test.js`（13：判定表、否决项压过文案、滚动续期、边界、畸形输入、格式化）、`test/model-cooldown-store.test.js`（12：落盘/重开、续期、到期清理、解除、坏文件 fail-open、畸形条目丢弃、脱敏、原子写无 tmp 残留、注入时钟）、`test/model-cooldown-capture.test.js`（10：prepend、永远 next、provider 以 payload 为准、限流不记、取不到 model 不记、无 requestHeader 不抛、写盘失败只记 telemetry、下游抛错原样抛出、无 store 降级、子代理会话同样记账）。
+- `test/task-tier-point.test.js` +5（冷却不进候选、全部冷却不问不切、到期自动回归、`inspectTaskTierGroups` 的 cooldown 原因带 remainingMs、hidden 优先）、`test/spawn-adapter.test.js` +4（冷却不进候选、lead 当前路由保留、只剩继承时不问、无依赖时行为不变）、`test/task-tier-route.test.js` +5（`/status` 下发 modelCooldown 且过滤过期、invalidRoutes 报 cooldown、解除单条、全部解除与只给一半 400、坏 JSON 不动磁盘）、`test/task-tier-ui.test.js` +5（徽标与禁用、解除按钮发 POST、多条给全部解除、无冷却不渲染空壳、英文零中文）。
+- 全量 `node --test test/` **1374 通过 / 1374**，连跑三次全绿；`node scripts/build-client.mjs --check` 同步；`node scripts/verify-wiring.mjs` 通过。
+- **出网核对**：`NODE_DEBUG=http2 … | grep -c "Http2Session client: created"` 本分支 17，main 三次分别为 18 / 18 / 17——**无新增出网**（该计数本身有抖动，单次低值 13 是异常值，不作为基线）。
+
+**文件尺寸**：加完冷却过滤后 `lib/adapters/task-tier.js` 到了 523 行（硬上限 500），按职责拆出 `lib/adapters/task-tier-candidates.js`（候选收集 + 有效性探测 + 冷却查询器，119 行），适配器回落到 432 行，行为不变（拆分前后 `task-tier-*` 三套共 64 条测试均通过）。`lib/index.js` 改动前即 5846 行（既存超限，非本次引入），本次 +77 行且只增加接线与一条路由。
+
+**改动文件**：`lib/model-cooldown.js`（新增）、`lib/model-cooldown-store.js`（新增）、`lib/adapters/model-cooldown.js`（新增）、`lib/adapters/task-tier-candidates.js`（新增，从 task-tier.js 拆出）、`lib/adapters/task-tier.js`、`lib/adapters/spawn.js`、`lib/index.js`、`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/43-config-page-effort-actions.js`、`lib/client-src/32-config-page-save.js`、`lib/client-src/39-config-page-render.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client-src/06-i18n-template-dictionary.js`、`lib/client.js`（重建）、新增与更新的测试、`README.md`、`README.zh.md`、`DECISIONS.md`。
+
 ## DEC-128 宿主未公布思考强度的路由：探测、缓存与回流声明层（2026-12-16）
 
 **背景**：用户报告「除了 workbuddy/deepseek 的 reasoning effort 是 max 外，其他所有任务档位里选择的模型 reasoning effort 都是跟随默认」，不符合「关键任务用最高强度、常规用默认、工具优先 off/low」的要求。排查结论：任务档位的按档推导（DEC-121）本身正确，缺口在于**很多 provider 的适配器根本不公布 `reasoning.efforts`**——多模型代理无法离线得知每个模型接受哪些档位，目录来自上游 `/v1/models` 时上游也从不声明推理能力。宿主 `resolveCallWithInfo` 在请求前就用这份元数据做本地校验（`reasoning === undefined` 时任何显式强度直接抛 `UNSUPPORTED_REASONING_EFFORT`），所以未公布的强度**根本发不出去**，推导只能退回默认。

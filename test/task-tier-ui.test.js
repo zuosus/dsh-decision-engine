@@ -640,3 +640,119 @@ test("跟随默认：宿主声明了 defaultEffort 时显示具体档位（DEC-1
     page.restore();
   }
 });
+
+// ---------------------------------------------------------------- 额度耗尽冷却（DEC-129）
+
+test("冷却徽标：额度耗尽的路由在模型按钮上标出剩余时间，且不可新选", async () => {
+  const page = await render({
+    status: stateWith({
+      taskTierCriticalModels: ["strong/pro"],
+      modelCooldown: [
+        { provider: "mid", model: "fast", route: "mid/fast", remainingMs: 3 * 60 * 60 * 1000, hits: 2, status: 419, message: "insufficient balance" },
+      ],
+    }),
+  });
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
+    const buttons = findAll(row, (node) => node.type === "button" && node.props["data-route"] !== undefined);
+    const fast = buttons.find((node) => node.props["data-route"] === "mid/fast");
+    assert.ok(fast !== undefined, "冷却中的模型仍要列出来（用户得看见它为什么没生效）");
+    assert.equal(fast.props["data-cooling"], "true");
+    const fastText = textOf(fast).join(" ");
+    assert.ok(fastText.includes("额度耗尽"), `应标出额度耗尽：${fastText}`);
+    assert.ok(fastText.includes("3 小时"), `应标出剩余时间：${fastText}`);
+    assert.equal(fast.props.disabled, true, "冷却且未选中的模型不可新选");
+    // 未冷却的模型不受影响。
+    const pro = buttons.find((node) => node.props["data-route"] === "strong/pro");
+    assert.equal(pro.props["data-cooling"], undefined);
+    assert.notEqual(pro.props.disabled, true);
+  } finally {
+    page.restore();
+  }
+});
+
+test("冷却区块：列出冷却路由、显示诊断信息、点「解除冷却」发出 POST", async () => {
+  const page = await render({
+    status: stateWith({
+      modelCooldown: [
+        { provider: "mid", model: "fast", route: "mid/fast", remainingMs: 45 * 60 * 1000, hits: 1, status: 419, message: "insufficient balance" },
+      ],
+    }),
+  });
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const block = findAll(section, (node) => node.props?.["data-cooldown-block"] === "true")[0];
+    assert.ok(block !== undefined, "应有冷却区块");
+    const blockText = textOf(block).join(" ");
+    assert.ok(blockText.includes("mid/fast"));
+    assert.ok(blockText.includes("45 分钟"), `剩余时间应可读：${blockText}`);
+    assert.ok(blockText.includes("insufficient balance"), "应显示诊断文案");
+    const clear = findAll(block, (node) => node.type === "button" && node.props["data-clear-cooldown"] === "mid/fast")[0];
+    assert.ok(clear !== undefined, "应有解除按钮");
+    clear.props.onClick();
+    await settle();
+    const post = page.calls.find((call) => call.method === "POST" && call.url.endsWith("/model-cooldown-clear"));
+    assert.ok(post !== undefined, "应发出解除请求");
+    assert.deepEqual(JSON.parse(post.body), { provider: "mid", model: "fast" });
+  } finally {
+    page.restore();
+  }
+});
+
+test("冷却区块：多条时给出「全部解除」，空 body 发 POST", async () => {
+  const page = await render({
+    status: stateWith({
+      modelCooldown: [
+        { provider: "mid", model: "fast", route: "mid/fast", remainingMs: 60_000, hits: 1 },
+        { provider: "cheap", model: "flash", route: "cheap/flash", remainingMs: 120_000, hits: 1 },
+      ],
+    }),
+  });
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const all = findAll(section, (node) => node.type === "button" && node.props["data-clear-cooldown"] === "all")[0];
+    assert.ok(all !== undefined, "多条冷却时应有全部解除");
+    all.props.onClick();
+    await settle();
+    const post = page.calls.find((call) => call.method === "POST" && call.url.endsWith("/model-cooldown-clear"));
+    assert.deepEqual(JSON.parse(post.body), {}, "全部解除发空 body");
+  } finally {
+    page.restore();
+  }
+});
+
+test("没有冷却路由时不渲染冷却区块（不留空壳标题）", async () => {
+  const page = await render({ status: stateWith({ modelCooldown: [] }) });
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    assert.equal(findAll(section, (node) => node.props?.["data-cooldown-block"] === "true").length, 0);
+  } finally {
+    page.restore();
+  }
+});
+
+test("英文界面：冷却徽标与区块零中文（DEC-127 的教训）", async () => {
+  const page = await render({
+    locale: "en",
+    status: stateWith({
+      modelCooldown: [
+        { provider: "mid", model: "fast", route: "mid/fast", remainingMs: 2 * 60 * 60 * 1000, hits: 1, status: 419, message: "insufficient balance" },
+      ],
+    }),
+  });
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const row = fieldRow(section, "taskTierCriticalModels");
+    const fast = findAll(row, (node) => node.type === "button" && node.props["data-route"] === "mid/fast")[0];
+    const fastText = textOf(fast).join(" ");
+    assert.ok(fastText.includes("Out of credit"), `徽标应翻成英文：${fastText}`);
+    assert.ok(fastText.includes("2 h"), `剩余时间应翻成英文：${fastText}`);
+    const block = findAll(section, (node) => node.props?.["data-cooldown-block"] === "true")[0];
+    const blockText = textOf(block).join(" ");
+    assert.equal(/[\u4e00-\u9fff]/.test(blockText), false, `冷却区块不应残留中文：${blockText}`);
+    const clear = findAll(block, (node) => node.type === "button" && node.props["data-clear-cooldown"] === "mid/fast")[0];
+    assert.equal(/[\u4e00-\u9fff]/.test(textOf(clear).join(" ")), false, "解除按钮不应残留中文");
+  } finally {
+    page.restore();
+  }
+});

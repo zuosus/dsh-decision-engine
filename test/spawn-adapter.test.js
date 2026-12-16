@@ -590,3 +590,94 @@ test("队列：set_model 覆盖与当前路由相同但带不同 effort 时仍 s
   created({ agent: child });
   assert.deepEqual(child.selected[0], { provider: "lead-prov", model: "lead-model", reasoningEffort: "max" });
 });
+
+// ---------------------------------------------------------------- 额度耗尽冷却
+
+/** 假的冷却查询器：按 `provider/model` 命中即冷却。 */
+const stubCooldown = (coolingRoutes = []) => {
+  const cooling = new Set(coolingRoutes);
+  return {
+    isCoolingDown: (provider, model) => cooling.has(`${provider}/${model}`),
+    remaining: (provider, model) => (cooling.has(`${provider}/${model}`) ? 3 * 60 * 60 * 1000 : 0),
+  };
+};
+
+/** 带冷却查询器的挂载（与上面的 mount 同一套，只多一个依赖）。 */
+function mountWithCooldown({ cfg = CFG, runner, llm, cooldown } = {}) {
+  const ctx = makeCtx({ llm });
+  mountSpawnPoint(ctx, {
+    runner,
+    getConfig: () => cfg,
+    telemetry,
+    digestRecent,
+    cooldown,
+  });
+  return {
+    ctx,
+    preExecute: ctx.listeners("tools/pre-execute")[0],
+    created: ctx.listeners("agent/created")[0],
+  };
+}
+
+test("冷却中的路由不进子代理候选：额度耗尽的模型不会被挑给子代理", async () => {
+  const lead = makeAgent({ sessionId: "lead-cd-1", origin: undefined });
+  // 三条授权路由：一条 lead 自己、一条余额耗尽、一条健康。过滤后应剩两条。
+  withPolicy(lead.session, [
+    { provider: "cheap", model: "cheap-model" },
+    { provider: "cheap", model: "healthy-model" },
+    { provider: "lead-prov", model: "lead-model" },
+  ]);
+  const runner = makeRunner({ answer: pick("cheap", "healthy-model") });
+  const { preExecute } = mountWithCooldown({ runner, llm: makeLlm(), cooldown: stubCooldown(["cheap/cheap-model"]) });
+
+  await preExecute(subagentExec(lead), allow);
+  assert.deepEqual(
+    runner.asked[0].input.routes.map((r) => `${r.provider}/${r.model}`),
+    ["lead-prov/lead-model", "cheap/healthy-model"],
+    "余额耗尽的 cheap/cheap-model 不应进入候选",
+  );
+});
+
+test("lead 当前路由即使在冷却也保留在候选里（「继承」必须始终是合法选项）", async () => {
+  const lead = makeAgent({ sessionId: "lead-cd-2", origin: undefined });
+  withPolicy(lead.session);
+  const runner = makeRunner({ answer: pick("cheap", "cheap-model") });
+  const { preExecute } = mountWithCooldown({
+    runner,
+    llm: makeLlm(),
+    cooldown: stubCooldown(["lead-prov/lead-model"]),
+  });
+
+  await preExecute(subagentExec(lead), allow);
+  assert.deepEqual(
+    runner.asked[0].input.routes.map((r) => `${r.provider}/${r.model}`),
+    ["lead-prov/lead-model", "cheap/cheap-model"],
+    "lead 当前路由不能因为冷却而消失——否则模型无法选「继承」",
+  );
+});
+
+test("只剩「继承」一个选项时不问决策模型（与既有「没有可选项」同一条规矩）", async () => {
+  const lead = makeAgent({ sessionId: "lead-cd-3", origin: undefined });
+  withPolicy(lead.session);
+  const runner = makeRunner({ answer: pick() });
+  // 授权清单里除 lead 路由外的唯一一条正在冷却。
+  const { preExecute } = mountWithCooldown({
+    runner,
+    llm: makeLlm(),
+    cooldown: stubCooldown(["cheap/cheap-model"]),
+  });
+
+  await preExecute(subagentExec(lead), allow);
+  assert.equal(runner.asked.length, 0, "候选只剩「继承」时问一次模型是纯浪费");
+});
+
+test("没有 cooldown 依赖时行为与改动前一致（全部路由都可选）", async () => {
+  const lead = makeAgent({ sessionId: "lead-cd-4", origin: undefined });
+  withPolicy(lead.session);
+  const runner = makeRunner({ answer: pick() });
+  const { preExecute } = mountWithCooldown({ runner, llm: makeLlm(), cooldown: undefined });
+
+  await preExecute(subagentExec(lead), allow);
+  assert.equal(runner.asked.length, 1);
+  assert.ok(runner.asked[0].input.routes.length >= 2, "缺依赖时不得少给候选");
+});
