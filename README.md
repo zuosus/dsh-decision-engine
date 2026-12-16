@@ -8,6 +8,20 @@
 
 A judgement layer for DeepSeek Harness that does one thing: it takes "should this happen, is it worth it, which one" away from the main model and hands it to a decision model that is far cheaper. A free decision model ships with the plugin — a fresh install is already using it, with no key, no cost and no routes to configure.
 
+## Requirements
+
+- **DeepSeek Harness 0.3.0 or newer.** `engines.dsh` is `>=0.3.0-0 <0.4.0`, so 0.3 prereleases count and 0.2 is refused instead of installed. Task tiers land their choice through `agent.model.select()`, which is the only legal way to change a session's provider/model from 0.3 on; on a 0.2 host that path does not exist and the point could only ever fall back.
+- Node.js 20.3 or newer.
+
+## Upgrading to 3.0.0
+
+3.0.0 is a breaking release, in two ways:
+
+1. **The old "model routing" decision point is gone.** `pointRoute`, `routeCheapProvider`, `routeCheapModel`, `routeMax*` and `routeRiskFloor` are no longer read — a 2.x config that relied on them upgrades with task tiers switched off. Pick a model group for each of the three tiers on the **Task tiers** tab instead. Everything else (providers, keys, the free model, the other eight decision points) carries over untouched and needs no reconfiguration.
+2. **The host requirement moved to DSH 0.3.** The task-tier point switches the session through `agent.model.select()`; 0.3 is the release where that replaced `agent/request` as the only legal way to change a session's model. Rather than install on a host where the point can never work, 3.0.0 declares the requirement in `engines.dsh`.
+
+Everything else since 2.4.3 is additive: task tiers themselves (§3 below), the 24-hour credit-exhaustion cooldown, effort probing and write-back for routes whose host publishes no reasoning levels, the two-layer Task tiers tab, trial answers surfaced on the config page, and a test boundary that keeps the suite off the network.
+
 ## 1. A cheap small model replaces letting the LLM decide everything
 
 The main model spends its most expensive tokens on its cheapest judgements: may this tool call proceed, is this step worth the strong model, should the context be compacted now. The answers are usually just "yes / no / which one", yet answering them means re-reading the whole session history.

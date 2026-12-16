@@ -1,6 +1,33 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-133 发布 3.0.0：两条破坏性变更 + 宿主要求提到 DSH 0.3（2026-12-16）
+
+**背景**：自 2.4.3（2026-12-10）以来累积了 22 个提交，主体是任务档位（DEC-119 ~ DEC-130）与测试禁网护栏（DEC-132）。用户要求更新两份 README 后发布 **3.0.0**（而不是 2.5.0），即按语义化版本承认这里面有破坏性变更。
+
+**决定**（已与用户确认）：
+
+1. **破坏性变更一：旧「模型路由」决策点删除，且不迁移。** `pointRoute` / `routeCheapProvider` / `routeCheapModel` / `routeMax*` / `routeRiskFloor` 与 `lib/adapters/route.js` 在 DEC-119 已整体移除，本次只是把它**写进发布说明**。2.x 配置升级后这些键被静默忽略，任务档位是关着的——用户必须到「任务档位」页重新为三档各选一个模型组。README 两份都点名了这些键名，因为「升级后自动路由没了」如果只靠用户自己发现，会表现为「插件不工作了」。
+2. **破坏性变更二：`engines.dsh` 从 `>=0.2.0 <0.3.0` 改为 `>=0.3.0-0 <0.4.0`。** 任务档位的落地途径是 `agent.model.select()`，那是 DSH 0.3 才取代 `agent/request` 的契约；在 0.2 宿主上这个点永远只能降级。旧 range 还有一个现网问题：本机宿主是 `0.3.0-rc.2`，而 `>=0.2.0 <0.3.0` 在 `includePrerelease` 下判它**不兼容**——插件会被 `evaluatePluginCompatibility` 直接判为 unmet，装都装不上。下界写 `0.3.0-0` 而不是 `0.3.0`，是因为预发布版（rc）本身也要能装；上界停在 `<0.4.0`，0.4 没验证过就不声称支持。
+3. **`package.json` 的描述与关键词跟着改**：`model routing` 不再是本插件的能力，换成 `task tiers`；关键词 `model-routing` → `task-tiers`，并补 `reasoning-effort`（顺带把被我误删的 `compaction` 恢复原位）。
+4. **两份 README 各加两节**（`## Requirements` / `## 运行要求` 与 `## Upgrading to 3.0.0` / `## 升级到 3.0.0`），位置在开头简介之后、正文第 1 节之前。正文六节的结构、编号与既有内容一字未动——它们是 2.x 就已经写好的现状描述，本次没有改变任何行为。
+5. **版本号直接写 `3.0.0`**，不用 `--bump major` 从 2.4.3 推（结果相同，但显式写目标版本让发布脚本的计划行更直白，也避免与「已经发布过」的检查绕弯）。
+
+**为什么**：
+
+- **为什么主版本而不是次版本**：删掉的配置键属于「用户显式填过的东西不再生效」，按 semver 是 breaking。挂在 2.5.0 下会让 `^2.4.3` 的依赖自动吃到，而这批用户的任务档位配置是空的。
+- **为什么宿主要求一并算进破坏性变更**：`engines.dsh` 变了，2.x 时代装在 0.2 宿主上的用户升级后会得到「不兼容」而不是「功能少一点」。这两件事必须写在同一条发布说明里，否则用户会把「装不上」当成插件坏了。
+- **为什么加守卫测试而不是只改文件**：这三件事（版本号、range 语义、README 迁移小节）**没有任何代码依赖**——删掉 README 那两节、把 range 写回 `<0.3.0`，全量 1382 条测试一条都不会红。`test/release-manifest.test.js` 把事实钉住：range 对 `0.3.0-rc.2` / `0.3.0` / `0.3.1` 必须为真、对 `0.2.9` / `0.4.0` 必须为假，两份 README 必须同时出现被删除的键名与 `agent.model.select()`。
+- **为什么测试里自带一个 semver 子集**：测试进程禁网、也不该依赖 profile 里恰好装了 `semver`（`node_modules` 是软链到 profile 的）。比较器只支持本文件要验的 `>=a <b`，另有一条自测先证明它自己是对的——否则「range 判定」这条断言可能因为比较器写错而永远为真。
+
+**验证**：
+
+- `node --test test/release-manifest.test.js`：改文件前 **5 红 1 绿**（唯一绿的是比较器自测），改完 **6/6 绿**。
+- 全量 `node --test test/` **1388/1388** 通过（原 1382 + 新增 6）；`node scripts/build-client.mjs --check` 同步；`node scripts/verify-wiring.mjs` 通过。
+- `npm publish` 见下方发布记录；`npm view dsh-decision-engine@3.0.0 version` 回查通过，`dist-tags.latest` 指向 3.0.0。
+
+**改动文件**：`README.md`、`README.zh.md`、`package.json`、`test/release-manifest.test.js`（新增）、`DECISIONS.md`。
+
 ## DEC-132 每个联网测试文件各自注入假 fetch，并配一条护栏自测（2026-12-16）
 
 **背景**：2026-12-16 一天内三次把 DSH 拖到 40–105 GB 内存。现场取证：`node --test` 的
