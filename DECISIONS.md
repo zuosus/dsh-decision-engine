@@ -1,6 +1,25 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-130 任务档位 tab 重排为「判定设置 + 三档卡片」，样式交给 CSS 令牌（2026-12-16）
+
+**背景**：用户要求「make the 'Task Tier' tab UI more organized and modern」。原界面的参与方式 / 判定时机 / 置信门槛与三档模型组平铺成六行，没有层次；模型名的选中态、边框、内边距等视觉规则内联硬编码在 40 号分片里，既冗长又容易与宿主主题漂移；跨档共享的「额度耗尽冷却」区块在三张卡片里各渲染一遍，重复三次。
+
+**决定**：
+1. **两层信息架构**：40 号分片改为先输出一个「判定设置」区块（参与方式 / 判定时机 / 置信门槛，含 turn-tool 解释），再输出三档模型卡片网格（`data-tier-group` + `data-field` + 卡片头 + 强度徽标 + 说明）。阅读顺序从「怎么判」到「每档选谁」。
+2. **视觉规则下沉到 CSS**：新增 `.de-task-tier__*` 一套类，边框 / 圆角 / 间距 / 选中态全部写在 `client.config.css`，只消费宿主语义令牌（`--de-border` / `--de-accent` / `--de-muted` / `--de-surface`），明暗主题自动跟随。模型名按钮不再内联写死 `color/background/border/padding`，只保留 `aria-pressed` 语义；选中 = `--de-accent` 文字、未选 = `--de-muted` 文字，仍是 DEC-122/123 的「只靠文字颜色」。
+3. **响应式**：三档卡片用 `grid-template-columns: repeat(auto-fit, minmax(260px, 1fr))`，`@container (max-width: 640px)` 降为单列；不新增横向滚动。
+4. **跨档冷却只渲染一次**：`renderCooldownActions` 从每张卡片内部移到三档卡片之后，作为全局区块，避免同一组解除按钮重复三遍；其稳定钩子 `data-cooldown-block` 与点击行为不变。
+5. **保留全部既有契约**：`data-field` / `data-route` / `data-hidden` / `data-cooling` / `aria-pressed` / 各自 `aria-label`、所有自动保存点击链路与 i18n 逐段翻译口径逐字不变；现有 22 条 task-tier-ui 用例仅把「内联颜色断言」改为 `aria-pressed` + CSS 契约断言。
+
+**为什么**：
+- 为什么不下沉成独立组件：分片是纯拼接、共享同一 factory 作用域，40 号已在闭包外、靠显式传参；新增组件会引入新的作用域边界与传参面，收益不抵风险。
+- 为什么颜色/边框交给 CSS 而非内联：DEC-104/123/125 都踩过「内联样式或旧样式表在真实宿主里覆盖/漂移」的坑；语义令牌是明暗主题唯一的真相来源。
+- 为什么冷却区块全局只放一块：它是跨档状态（同一路由可同属多档），重复三次既啰嗦又让人误以为有三份独立的冷却。
+
+**验证**：新增 3 条布局断言（分区存在、卡片头与 provider 分组、无内联颜色/边框）先红后绿；`test/task-tier-ui.test.js` 全 25 条、`test/config-design.test.js`、`test/client-ui.test.js`、`test/i18n-coverage.test.js` 通过；全量 `node --test test/` **1377/1377**，`node scripts/build-client.mjs --check` 同步。用真实 bundle + 真 React 在 Playwright 里渲染，浅色 / 深色 / 480px 窄屏三张截图确认卡片网格、令牌配色与单列降级均正常。
+
+**改动文件**：`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client.config.css`、`lib/client.js`（重建）、`test/task-tier-ui.test.js`、`README.md`、`README.zh.md`、`DECISIONS.md`。
 ## DEC-129 额度耗尽的路由记进本地冷却表，24 小时内不再被选中（2026-12-16）
 
 **背景**：用户要求「新的 task tier 功能，在选择模型的时候，要避免已经碰到 `419/insufficient balance` 这种 credit/balance 耗尽的模型。需要等待 24 小时后才允许重新尝试遇到这样对象的模型，所以本地需要记录对应的信息」。

@@ -60,7 +60,7 @@ One invariant makes this safe: **local evidence never feeds derivation**. Only t
 - `step` — on every step (from step 2 on, the selection applies from the next step)
 - `turn-tool` — once per turn, plus after a tool result, and only allowed to move to a tier no higher than the turn's tier (downgrade only)
 
-The **Task tiers** tab in DSH Settings → Decision engine holds everything: participation mode (off / observe / enforce), timing, and the three model-group pickers (reasoning effort is fixed per tier and only displayed). A saved route that is no longer in the host catalogue is kept and flagged so it can be unselected. This point replaces the old single-target "model routing" point (`pointRoute` / `routeCheap*` / `routeMax*` / `routeRiskFloor`, removed).
+The **Task tiers** tab in DSH Settings → Decision engine is organised in two layers (DEC-130): a **decision settings** block (participation mode off / observe / enforce, timing, confidence floor), then three tier **cards** (critical / routine / tool), each with its model-group picker, a fixed-effort badge and a short description. Cards reflow to one column on narrow viewports; theme colours follow the host. Reasoning effort is fixed per tier and only displayed; a saved route no longer in the host catalogue is kept and flagged so it can be unselected. Credit-exhaustion cooldowns appear once in a single cross-tier block. This point replaces the old single-target "model routing" point (`pointRoute` / `routeCheap*` / `routeMax*` / `routeRiskFloor`, removed).
 
 ## 4. The rest of the harness's behaviour is decided the same way
 

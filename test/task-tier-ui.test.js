@@ -259,21 +259,21 @@ test("模型组是点名字的选择器：没有 checkbox，每个模型一个 b
     );
     const selected = buttons.filter((node) => node.props["aria-pressed"] === true).map((node) => node.props["data-route"]);
     assert.deepEqual(selected, ["strong/pro"], "已保存的模型组应回显为已选中");
-    // 选中用高亮文字色、未选用暗淡文字色（DEC-122 的核心要求）。
-    const colorOf = (node) => node.props?.style?.color;
+    // 选中/未选的文字色由 CSS 令牌绘制（DEC-122/123/130），
+    // 分片只表达 aria-pressed 语义，不再内联写死颜色，避免主题漂移。
     const picked = buttons.find((node) => node.props["data-route"] === "strong/pro");
     const unpicked = buttons.find((node) => node.props["data-route"] === "mid/fast");
-    assert.ok(colorOf(picked) !== colorOf(unpicked), "选中与未选的文字颜色必须不同");
-    assert.ok(!String(colorOf(unpicked)).includes("state-warn"), "未选只是暗淡，不应是警示色");
+    assert.equal(picked.props["aria-pressed"], true);
+    assert.equal(unpicked.props["aria-pressed"], false);
     // DEC-123 追加：只靠文字颜色区分，不靠背景色、边框或字重。
     for (const node of buttons) {
       const style = node.props.style ?? {};
       assert.equal(style.background ?? style.backgroundColor ?? "transparent", "transparent", "模型名按钮不应有背景色");
       assert.ok((node.props.className ?? "").split(/\s+/).includes("de-task-tier__model"), "模型名按钮需带专用类供 CSS 覆盖通用按钮背景");
     }
-    assert.equal(picked.props.style.fontWeight, unpicked.props.style.fontWeight, "选中与未选的字重必须相同（只靠文字颜色区分）");
-    assert.equal(picked.props.style.backgroundColor, undefined, "选中态不应设置背景色");
-    assert.equal(unpicked.props.style.backgroundColor, undefined, "未选态不应设置背景色");
+    assert.equal((picked.props.style ?? {}).fontWeight, (unpicked.props.style ?? {}).fontWeight, "选中与未选的字重必须相同（只靠文字颜色区分）");
+    assert.equal((picked.props.style ?? {}).backgroundColor, undefined, "选中态不应设置背景色");
+    assert.equal((unpicked.props.style ?? {}).backgroundColor, undefined, "未选态不应设置背景色");
     // 每个按钮有自己的可访问名（不能都叫「关键/攻坚任务 · 模型组」）。
     const labels = buttons.map((node) => node.props["aria-label"]);
     assert.equal(new Set(labels).size, 4, `每个模型名按钮的名字应各不相同：${JSON.stringify(labels)}`);
@@ -752,6 +752,60 @@ test("英文界面：冷却徽标与区块零中文（DEC-127 的教训）", asy
     assert.equal(/[\u4e00-\u9fff]/.test(blockText), false, `冷却区块不应残留中文：${blockText}`);
     const clear = findAll(block, (node) => node.type === "button" && node.props["data-clear-cooldown"] === "mid/fast")[0];
     assert.equal(/[\u4e00-\u9fff]/.test(textOf(clear).join(" ")), false, "解除按钮不应残留中文");
+  } finally {
+    page.restore();
+  }
+});
+test("任务档位布局：设置区与三档模型区有清晰分区，卡片带语义类名", async () => {
+  const page = await render();
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const settings = findAll(section, (node) => node.props?.["data-tier-settings"] === "true");
+    const tiers = findAll(section, (node) => node.props?.["data-tier-group"] !== undefined);
+    assert.equal(settings.length, 1, "应有一个统一的设置区块容纳参与方式/时机/门槛");
+    assert.equal(tiers.length, 3, "应有三档模型卡片分区");
+    assert.deepEqual(tiers.map((node) => node.props["data-tier-group"]), ["critical", "regular", "tool"]);
+    for (const card of tiers) {
+      assert.ok((card.props.className ?? "").split(/\s+/).includes("de-task-tier__card"), `档位 ${card.props["data-tier-group"]} 应有卡片类`);
+    }
+    // 设置区块在模型卡片之前：先看怎么判，再看每档选谁。
+    const all = textOf(section).join("\n");
+    assert.ok(all.indexOf("判定时机") < all.indexOf("关键/攻坚任务"), "设置区应排在模型卡片之前");
+  } finally {
+    page.restore();
+  }
+});
+
+test("任务档位布局：每档卡片有统一的头部与说明，模型列表按 provider 分组", async () => {
+  const page = await render();
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const critical = findAll(section, (node) => node.props?.["data-tier-group"] === "critical")[0];
+    assert.ok(critical !== undefined);
+    assert.ok((critical.props.className ?? "").split(/\s+/).includes("de-task-tier__card"));
+    assert.ok(findAll(critical, (node) => node.props?.["data-tier-card-head"] === "true").length === 1, "卡片应有统一头部");
+    const groups = findAll(critical, (node) => node.props?.role === "group");
+    assert.equal(groups.length, 3, "模型应按三个 provider 分组");
+    assert.deepEqual(groups.map((node) => node.props["aria-label"]), ["Strong", "Mid", "Cheap"]);
+    const buttons = findAll(critical, (node) => node.type === "button" && node.props["data-route"] !== undefined);
+    assert.equal(buttons.length, 4);
+  } finally {
+    page.restore();
+  }
+});
+
+test("任务档位布局：卡片不靠内联颜色硬编码选中态，交给 CSS 令牌", async () => {
+  const page = await render();
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const buttons = findAll(section, (node) => node.type === "button" && node.props["data-route"] !== undefined);
+    for (const button of buttons) {
+      const style = button.props.style ?? {};
+      assert.equal(style.border, undefined, "模型按钮边框交给 CSS，不在内联写死");
+      assert.equal(style.padding, undefined, "模型按钮内边距交给 CSS");
+      assert.equal(style.background, undefined, "模型按钮背景交给 CSS");
+      assert.equal(style.borderRadius, undefined, "模型按钮圆角交给 CSS");
+    }
   } finally {
     page.restore();
   }
