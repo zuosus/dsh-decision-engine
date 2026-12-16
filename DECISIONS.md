@@ -1,6 +1,18 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-127 不可用路由提示的原因逐段过词典，修复英文界面残留中文括号注释（2026-12-16）
+
+**背景**：DEC-126 交付后用户在英文界面看到「These routes are currently unavailable and were skipped: sensenova-pool/glm-5.3（已在模型选择器中被隐藏）, modelscopeai/…（provider 未注册）」。`invalidNote` 先把 `route（原因）` 拼成**一整段**塞进 `t("以下路由当前不可用，已跳过：{routes}")` 的参数：模板本身命中 `T_CONFIG`，但拼好的参数不是任何词典条目的整段，`t()` 对参数只做逐段 `tr()`，那句中文注释没有独立条目，于是漏进英文界面。`i18n-coverage` 只扫源码字面量，扫不出运行期拼接。
+
+**决定**：「路由（原因）」改为模板 `{route}（{reason}）` 经 `t()` 渲染（`06-i18n-template-dictionary.js` 登记 → `{route} ({reason})`），原因值复用 `EN_CONFIG` 已有的四条中文条目（`已在模型选择器中被隐藏` / `provider 未注册` / `模型不可用` / `宿主没有可用的模型目录服务`）。`test/task-tier-ui.test.js` 的 render 夹具宿主语言参数化（`locale`），新增英文界面用例：断言不可用路由整句与两条原因都翻成英文、该行零中文。
+
+**为什么**：这是既有 `t()` 契约的用法错误，不是机制缺陷——带变量的句子必须整句走模板，不能先拼好中文再交给 `t()`；逐段模板 + 参数是本仓库 i18n 唯一能保证「英文零中文」的写法（既有 30 多处插值文案都是这么写的）。
+
+**验证**：新用例实现前红（英文界面断言到中文残留）、实现后绿；另用真实 `decision-points.js` 的 summary/gate 串整页扫描任务档位 tab 的英文渲染，CJK 残留 0。全量 `node --test test/` **1263/1263**、`build-client --check` 同步。
+
+**改动文件**：`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/06-i18n-template-dictionary.js`、`lib/client.js`（重建）、`test/task-tier-ui.test.js`、`DECISIONS.md`。
+
 ## DEC-126 任务档位不选隐藏模型、手动选择后本轮不抢、加置信门槛；解释「工具结果后可降档」（2026-12-16）
 
 **背景**：用户报告「打开任务档位后，手动选一个模型开始 turn，模型名很快变成『请选择模型 Off』，然后请求一定失败」。会话日志与 flatmap 配置确认了三件事：① `~/.dsh/dsh-model-flatmap/config.yaml` 的 `hidden` 里有 `sensenova-pool/deepseek-flash`（以及 `sensenova-pool/glm-5.3` 等），但任务档位的候选只来自宿主 `llm` 目录，不知道 flatmap 隐藏了什么，02:40:37 的 `taskTier` 判定（`conf=0.19`，`step` 模式）把会话切到了这条被隐藏的路由；flatmap 在可见目录里找不到当前模型，触发按钮回退成「请选择模型」，后面拼的 `Off` 是模型默认思考强度 `off` 的显示名，随后请求以 `400 inference request is invalid` 失败（该路由还反复 503/限流）。② `step` 模式每步都重判，用户手动选择会被下一步立即覆盖。③ `taskTier` 历史切换的置信度多为 0.19–0.45，而本点没有任何置信门槛。另外用户之前要求设置页解释「工具结果后可降档」的含义。
