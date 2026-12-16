@@ -533,3 +533,147 @@
   color: var(--de-muted);
   font-size: 12px; line-height: 1.6;
 }
+
+/* 任务档位 tab（DEC-130）：把「判定设置」与「三档模型卡片」分成两个层次。
+ * 只使用宿主语义令牌，明暗主题自动跟随；边框/间距/圆角都集中在这里，
+ * 分片自身只描述结构，避免内联样式与主题漂移。 */
+.de-settings .de-task-tier__settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--de-space-1);
+  margin-bottom: var(--de-space-3);
+  padding: var(--de-space-2);
+  border: 1px solid var(--de-border);
+  border-radius: var(--de-radius);
+}
+.de-settings .de-task-tier__settings-title {
+  color: var(--de-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin-bottom: var(--de-space-1);
+}
+.de-settings .de-task-tier__cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--de-space-2);
+}
+.de-settings .de-task-tier__card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--de-space-2);
+  border: 1px solid var(--de-border);
+  border-radius: var(--de-radius);
+}
+.de-settings .de-task-tier__card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--de-space-1);
+  margin-bottom: 6px;
+}
+.de-settings .de-task-tier__card-title {
+  color: var(--de-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.de-settings .de-task-tier__effort-badge {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--de-border);
+  border-radius: 999px;
+  color: var(--de-muted);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.de-settings .de-task-tier__card-hint {
+  margin: 0 0 var(--de-space-1);
+  color: var(--de-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.de-settings .de-task-tier__models {
+  display: flex;
+  flex-direction: column;
+  gap: var(--de-space-1);
+}
+.de-settings .de-task-tier__provider {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.de-settings .de-task-tier__provider-name {
+  color: var(--de-muted);
+  font-size: 11px;
+  line-height: 1.6;
+  opacity: .7;
+}
+/* 模型名按钮（DEC-122/123）：选中与未选只用文字颜色；外框、背景、内边距在此统一。 */
+.de-settings button.de-task-tier__model {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  min-height: 0;
+}
+.de-settings button.de-task-tier__model:hover:not(:disabled) {
+  background: var(--de-surface);
+}
+.de-settings button.de-task-tier__model[aria-pressed="true"] {
+  color: var(--de-accent);
+}
+.de-settings button.de-task-tier__model[aria-pressed="false"] {
+  color: var(--de-muted);
+}
+.de-settings .de-task-tier__model-name { font-weight: 500; }
+.de-settings .de-task-tier__model-id { opacity: .5; font-size: 11px; }
+.de-settings .de-task-tier__model-effort { opacity: .75; font-size: 10px; }
+.de-settings .de-task-tier__tag,
+.de-settings .de-task-tier__warning {
+  color: var(--de-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.de-settings .de-task-tier__warning,
+.de-settings .de-task-tier__empty {
+  color: var(--dsw-alias-state-warn-primary, #d9822b);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.de-settings .de-task-tier__tag--warn { color: var(--dsw-alias-state-warn-primary, #d9822b); }
+.de-settings .de-task-tier__count {
+  color: var(--de-muted);
+  font-size: 11px;
+  opacity: .7;
+}
+.de-settings .de-task-tier__footnote {
+  color: var(--de-muted);
+  font-size: 11px;
+  line-height: 1.6;
+  margin-top: var(--de-space-2);
+}
+@container (max-width: 640px) {
+  .de-settings .de-task-tier__cards { grid-template-columns: 1fr; }
+}
+
+/* 跨档冷却区块（DEC-130）：放在三档卡片之后，只出现一次，避免重复。 */
+.de-settings [data-cooldown-block="true"] {
+  margin-top: var(--de-space-2);
+  padding: var(--de-space-2);
+  border: 1px solid var(--de-border);
+  border-left-width: 2px;
+  border-left-color: var(--dsw-alias-state-warn-primary, #d9822b);
+  border-radius: var(--de-radius);
+}
