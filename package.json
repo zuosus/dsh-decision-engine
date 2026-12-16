@@ -79,9 +79,9 @@
   },
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
-    "test": "node --test test/",
+    "test": "node --import ./test/support/offline.mjs --test test/",
     "verify:endpoint": "node scripts/verify-endpoint.mjs",
     "verify:wiring": "node scripts/verify-wiring.mjs",
-    "verify": "node --test test/ && node scripts/verify-wiring.mjs"
+    "verify": "node --import ./test/support/offline.mjs --test test/ && node scripts/verify-wiring.mjs"
   }
 }
