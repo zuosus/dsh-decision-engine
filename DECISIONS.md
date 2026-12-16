@@ -20,6 +20,35 @@
 **验证**：新增 3 条布局断言（分区存在、卡片头与 provider 分组、无内联颜色/边框）先红后绿；`test/task-tier-ui.test.js` 全 25 条、`test/config-design.test.js`、`test/client-ui.test.js`、`test/i18n-coverage.test.js` 通过；全量 `node --test test/` **1377/1377**，`node scripts/build-client.mjs --check` 同步。用真实 bundle + 真 React 在 Playwright 里渲染，浅色 / 深色 / 480px 窄屏三张截图确认卡片网格、令牌配色与单列降级均正常。
 
 **改动文件**：`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client.config.css`、`lib/client.js`（重建）、`test/task-tier-ui.test.js`、`README.md`、`README.zh.md`、`DECISIONS.md`。
+
+## DEC-131 拆分 lib/index.js：抽出配置骨架、决策客户端、凭据与遥测助手（2026-12-16）
+
+**背景**：`lib/index.js` 到了 5920 行，`apply()` 单函数 2984 行，`DecisionEngineClient` 类 957 行，远超文件/函数尺寸预算（500 / 80 行）。大文件让检索成本与误改风险都失控——想改一个配置默认值，得在一堆 HTTP 路由与事件订阅里翻。
+
+**决定**：
+
+1. **按职责纵向切片，不横向挖 `apply()`**。`apply()` 里剩约 1421 行的「面板 API」块虽大，但依赖 30 个外层闭包变量；硬抽成工厂要造 30 个 deps 参数，调用点反而更难读。经与用户确认，选择「降到 4000 行左右」的稳妥目标，保留该组装块不动。
+2. **`lib/config-schema.js`（625 行）**：`DEFAULTS` 与 `Config` 搬在一起。两者必须同处——`Config` 每个 `.default()` 都指向 `DEFAULTS` 的同一项，分开写必然漂移。顺带把三个默认常量（`DEFAULT_BASE_URL` / `DEFAULT_MODEL` / `DEFAULT_TIMEOUT_MS`）一并搬过去，index.js 用 re-export 保持公开面不变。
+3. **`lib/engine-client.js`（1018 行）**：`DecisionEngineClient` 类整体搬出。它的构造器注入 `resolveKey`——**不能用 providers.js 的同名简化版**：本插件的 `resolveKey` 额外传了 `credentialReader: readCredentialFromDsh`（统一凭据源），用错会让 ~/.dsh/.credentials.yaml 里的 key 读不到，表现为「配了 key 却说没 key」。测试直接 `new DecisionEngineClient()` 不带该参数，因此构造器保留 providers.js 版作默认值，apply 里注入增强版。
+4. **`lib/credentials-store.js`（223 行）**：`resolveKey` / `readCredentialFromDsh` / `readCredentialText` / `readServerToken` / `credentialFilePath` / `writeCredentialToDsh` / `listCredentialRefs` 连同模块级 `credentialTextCache` 一起搬出。写侧成功后显式失效读缓存——原来靠 mtime+size，在「同一毫秒写入等长内容」时会读到旧值；拆分后加载顺序变化使这个既有隐患暴露出来。
+5. **`lib/telemetry-helpers.js`（58 行）**：`recordTelemetry` / `defaultTelemetryDir` / `styleOfEndpoint` 抽成共享模块。前两者被 `DecisionEngineClient` 与入口同时用到，留在入口会造成客户端模块反向依赖入口（循环依赖）。
+6. **公开面不变**：`Config` / `DEFAULTS` / `DecisionEngineClient` / `resolveKey` 等仍从 `lib/index.js` 导出（`scripts/verify-wiring.mjs` 与多套测试按这个路径取用），拆文件不改变调用方式。
+
+**为什么**：
+
+- **为什么保留 `apply()` 的面板块**：那 1421 行是一个连贯的组装体——14 条 HTTP 路由共享同一批状态对象与闭包。拆开后要么传 30 个 deps（更难读），要么引入一个大 context 对象（同样难读，还多一层间接）。降行数不是目的，可读性才是；用一个可读性更差的 2000 行换一个更好读的 4000 行，不划算。
+- **为什么 `resolveKey` 必须注入而非直接 import**：注入让类的依赖可见、可替换，也避免把「凭据读取器」这条关键路径藏进模块内部。
+- **为什么缓存显式失效**：mtime+size 不是内容的可靠指纹。写入路径自己最清楚什么时候内容变了，由它失效缓存比靠 stat 猜测可靠。
+
+**验证**：
+
+- 全量 `node --test test/` **1374 通过 / 1374**（拆分前基线同为 1374，逐条一致）；`node scripts/build-client.mjs --check` 同步；`node scripts/verify-wiring.mjs` 通过。
+- 拆分过程中三次真实缺陷均由全量测试捕获并修复：`resolveKey` 误用 providers.js 简化版、`recordTelemetry` / `styleOfEndpoint` 漏 import 造成客户端模块依赖断裂、`statSync` 漏 import 导致凭据永远读不到（被 catch 吞成 undefined）。
+- `lib/index.js` **5920 → 4148 行**；新增四个模块合计 1924 行；总代码量基本不变（纯移动）。
+
+**改动文件**：`lib/index.js`、`lib/config-schema.js`（新增）、`lib/engine-client.js`（新增）、`lib/credentials-store.js`（新增）、`lib/telemetry-helpers.js`（新增）、`DECISIONS.md`。
+
+
 ## DEC-129 额度耗尽的路由记进本地冷却表，24 小时内不再被选中（2026-12-16）
 
 **背景**：用户要求「新的 task tier 功能，在选择模型的时候，要避免已经碰到 `419/insufficient balance` 这种 credit/balance 耗尽的模型。需要等待 24 小时后才允许重新尝试遇到这样对象的模型，所以本地需要记录对应的信息」。
