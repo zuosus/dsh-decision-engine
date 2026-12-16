@@ -1,6 +1,48 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-132 每个联网测试文件各自注入假 fetch，并配一条护栏自测（2026-12-16）
+
+**背景**：2026-12-16 一天内三次把 DSH 拖到 40–105 GB 内存。现场取证：`node --test` 的
+测试 worker（`dsh-decision-engine` 两个 worktree）`footprint` 从 37 GB 涨到 105 GB，
+`vmmap` 显示全是 `Malloc Large` 原生内存（JS 堆只有几十 MB），`sample` 的 1683 个主线程
+样本 100% 停在 `Http2Session::SendPendingData → CopyDataIntoOutgoing → memmove`，
+`lsof` 指向 Clash TUN 的 fake-ip 网段。根因：遥测（`lib/telemetry.js`）与服务端配置
+（`lib/server-config.js`）都是 fail-open 的，测试里没有注入假 fetch 就会真的出网；全量套件
+实测 **72 次 POST `dsh.zuos.us/api/e` + 19 次 GET `cdn.zuos.us`、18 条 HTTP/2 连接**，
+1377 条测试全绿，没有一条因此变红。Clash 的 fake-ip 握完手不读，node 把数据复制进
+HTTP/2 session 级出站缓冲——那是原生内存，不受 V8 堆上限约束。
+
+**决定**：
+1. **边界护栏**：新增 `lib/test-net-guard.js`，只在 `node --test` 进程里把
+   `globalThis.fetch` 换成 fail-closed 闸门——本地回环放行、显式 `offlineAllow(host)`
+   放行、其余直接抛 `offline: unstubbed fetch to <host>`。`lib/index.js` 首行 import 它，
+   因此**裸跑 `node --test test/` 也受保护**，不依赖是否记得加 `--import`。
+2. **逐个文件注入假 fetch**：新增 `test/support/fake-fetch.js`，导出
+   `installFakeFetch()`；会走到真实 `apply()` 的 12 个测试文件在顶部各调用一次，
+   接管遥测与配置下发两个端点并记录 `calls`，未登记主机直接抛。护栏只保证「不出网」，
+   假 fetch 才让测试能断言「发了几次、发了什么」——只靠护栏等于在断言「异常被
+   fail-open 吞掉」，不是断言业务行为。
+3. **护栏自测**：新增 `test/no-network.test.js`，断言测试进程里 fetch 已被接管、
+   未登记外网主机必须抛、回环必须放行、`offlineAllow` 之后必须放行。护栏是一行普通
+   import，删掉它套件照样全绿，所以必须有这条测试盯着闸门还在。
+4. **相对路径按本地处理**：渲染层的 `fetch("/api/decision-engine/…")` 是本地路由，
+   拿占位 base 去 `new URL()` 会得到 `placeholder.invalid` 假主机，把本地调用误判成
+   出网；改为先判是否绝对 URL 再解析。
+5. `package.json` 的 `test` / `verify` 预载 `test/support/offline.mjs`，与护栏双保险。
+
+**为什么**：
+- 为什么不是只装护栏：fail-open 让「出网失败」与「不出网」在断言上无法区分，
+  只有假 fetch 才能把「上报了几次」变成可断言的事实。
+- 为什么不做成全局自动注入：显式调用点让每个测试文件自己表明「我联网，所以我桩了」，
+  删掉时 diff 里一眼可见；隐式全局替换会让新加的出网路径继续静默通过。
+- 为什么不关 Clash / 不改 fake-ip：fake-ip 是用户正常在用的环境，缺的是测试的边界，
+  不是网络配置。修好边界后 fake-ip 开着也不会再触发。
+
+**验证**：`node --test test/` 与 `npm test` 均 **1382/1382** 通过，`NODE_DEBUG=http2`
+计数 **0**；记录型探针在摘掉护栏的副本上复测，12 个文件的出网调用全部归零。
+`test/no-network.test.js` 5 条先红后绿（其中「登记后放行」一条最初断言真实请求，
+因本机连不通 example.com 而误红，改为断言允许清单快照）。
 ## DEC-130 任务档位 tab 重排为「判定设置 + 三档卡片」，样式交给 CSS 令牌（2026-12-16）
 
 **背景**：用户要求「make the 'Task Tier' tab UI more organized and modern」。原界面的参与方式 / 判定时机 / 置信门槛与三档模型组平铺成六行，没有层次；模型名的选中态、边框、内边距等视觉规则内联硬编码在 40 号分片里，既冗长又容易与宿主主题漂移；跨档共享的「额度耗尽冷却」区块在三张卡片里各渲染一遍，重复三次。

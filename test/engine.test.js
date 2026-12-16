@@ -26,6 +26,11 @@ import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { installFakeFetch } from "./support/fake-fetch.js";
+
+// 本文件会走到真实 apply()：遥测与服务端配置都是 fail-open 的，不注入假 fetch
+// 就会真的出网（后果见 test/support/fake-fetch.js 头部）。进程级安装、文件级生效。
+installFakeFetch();
 
 
 /** 配置基线。 */

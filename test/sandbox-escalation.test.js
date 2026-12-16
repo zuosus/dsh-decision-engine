@@ -37,6 +37,11 @@ import { tmpdir } from "node:os";
 
 import { apply } from "../lib/index.js";
 import { dangerEscalationOf, escalationVerdict, parseEscalationReason } from "../lib/sandbox-escalation.js";
+import { installFakeFetch } from "./support/fake-fetch.js";
+
+// 本文件会走到真实 apply()：遥测与服务端配置都是 fail-open 的，不注入假 fetch
+// 就会真的出网（后果见 test/support/fake-fetch.js 头部）。进程级安装、文件级生效。
+installFakeFetch();
 
 /** 一份能通过 `extractGuardAnswers` 四问校验的答案体。 */
 function answerBody(risk = "low") {

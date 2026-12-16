@@ -23,6 +23,11 @@ import { tmpdir } from "node:os";
 
 import { apply } from "../lib/index.js";
 import { pickRefValue } from "../lib/credentials.js";
+import { installFakeFetch } from "./support/fake-fetch.js";
+
+// 本文件会走到真实 apply()：遥测与服务端配置都是 fail-open 的，不注入假 fetch
+// 就会真的出网（后果见 test/support/fake-fetch.js 头部）。进程级安装、文件级生效。
+installFakeFetch();
 
 /** 造隔离环境；返回 home、configPath、credentialsPath 与已注册的接口表。 */
 function setup({ seedCredentials } = {}) {
