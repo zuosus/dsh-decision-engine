@@ -142,12 +142,12 @@ test("不再注册 plugins.bundle.config：入口只留设置里那一处", asyn
   );
 });
 
-test("注册的组件就是配置页：能渲染出六个一级 tab", async () => {
+test("注册的组件就是配置页：能渲染出五个一级 tab", async () => {
   const { entries } = await load();
   const [section] = bySlot(entries, "settings.section");
   const tree = section.comp({ view: "config", close: () => {} });
   const text = collectText(tree).join("\n");
-  for (const label of ["连接方式", "守卫行为", "记录与展示", "任务档位", "模型与统计", "统计与对比"]) {
+  for (const label of ["连接方式", "守卫行为", "任务档位", "记录与展示", "统计与对比"]) {
     assert.ok(text.includes(label), `配置页应当渲染出「${label}」这一 tab`);
   }
 });
