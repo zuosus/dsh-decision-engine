@@ -17,7 +17,7 @@
 **验证**：
 
 - 全量 `node --import ./test/support/offline.mjs --test test/` 第二次 **1433/1433** 通过（首跑有一条无关偶发 `test/scope-guard.test.js`，单跑该文件 10/10 绿）；`node scripts/build-client.mjs --check` 通过。
-- npm 发布结果见本轮发布回查（3.1.0 是否已在 registry）。
+- npm 发布：npm publish 返回 202（排队处理），约 3 分钟后 registry 可查；`npm view dsh-decision-engine@3.1.0 version` 为 `3.1.0`，dist-tags.latest = `3.1.0`；下载的 tarball 内 README 69 行 / 1002 words、无第 6 节、package.json 版本 3.1.0（2026-12-18T06:39:49Z）。
 
 **改动文件**：`README.md`、`README.zh.md`、`package.json`、`test/release-manifest.test.js`、`DECISIONS.md`。
 
