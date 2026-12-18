@@ -238,10 +238,14 @@
 }
 .de-cfg__seg-item {
   position: relative; z-index: 1;
+  display: flex; align-items: center; justify-content: center;
+  min-width: 0;
   padding: 3px 8px;
   border: 1px solid transparent; border-radius: 5px;
   background: transparent; color: var(--de-muted);
-  font: inherit; font-size: 11px; line-height: 1.3; white-space: nowrap;
+  font: inherit; font-size: 11px; line-height: 1.3;
+  /* DEC-144：标签超过段宽时换行（多行居中），不再 nowrap 撑破轨道或裁切。 */
+  white-space: normal; overflow-wrap: anywhere; text-align: center;
   min-height: 26px; cursor: pointer;
   transition: color var(--de-transition);
 }
@@ -263,12 +267,9 @@
 }
 .de-cfg__seg--block .de-cfg__seg-item {
   min-width: 0;
-  display: flex; align-items: center; justify-content: center;
   min-height: 30px; padding: 4px 10px;
   font-size: 12px;
-  /* 标签最长是「插件配置 config.yml」：分段里换行会让两档高度不一致，
-   * 把整块控件撑成两行。 */
-  line-height: 1.35; white-space: nowrap;
+  line-height: 1.35;
 }
 @media (prefers-reduced-motion: reduce) {
   .de-cfg__seg-thumb { transition: none; }

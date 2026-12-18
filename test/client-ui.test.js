@@ -2720,10 +2720,14 @@ test("滑块独占一整行，没被塞进 rowLine 的右半边（真机竖排�
       "落点必须带 de-cfg__seg-item 类，与密钥保存位置共用分段控件（DEC-110）",
     );
   }
-  // CSS 里必须钉住 nowrap（DEC-088 把样式从内联搬到了样式源）。
+  // DEC-144：标签超过段宽时多行显示（不再 nowrap）；等宽 grid 防止中文逐字竖排。
   const css = readFileSync(new URL("../lib/client.config.css", import.meta.url), "utf8");
-  assert.match(css, /\.de-cfg__seg--block \.de-cfg__seg-item[^{}]*\{[^}]*white-space:\s*nowrap/,
-    "CSS 必须让档位标签不换行（否则中文会竖着叠成一列）");
+  assert.match(css, /\.de-cfg__seg-item\s*\{[^}]*white-space:\s*normal/,
+    "超宽档位标签必须允许换行");
+  assert.match(css, /\.de-cfg__seg-item\s*\{[^}]*overflow-wrap:\s*anywhere/,
+    "长标签必须能断行，不能撑破等宽轨道");
+  assert.doesNotMatch(css, /\.de-cfg__seg--block \.de-cfg__seg-item[^{}]*\{[^}]*white-space:\s*nowrap/,
+    "块级分段不再强制单行");
 
   /**
    * 深色主题下原生 select 弹层的两条规则（DEC-091）。

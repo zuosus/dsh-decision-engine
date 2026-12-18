@@ -139,7 +139,7 @@ test("轨道横线与内联硬编码颜色已从源码移除", () => {
   }
 });
 
-test("CSS 用宿主语义令牌画分段控件：令牌在控件自身、标签不换行、选中反色", () => {
+test("CSS 用宿主语义令牌画分段控件：令牌在控件自身、超宽标签换行、选中反色", () => {
   // 令牌定义在 .de-cfg__seg 自己身上：决策历史页不在 .de-settings 里也需要。
   const containerMatch = /^\.de-cfg__seg\s*\{([\s\S]*?)\}/m.exec(CSS);
   assert.ok(containerMatch, "CSS 缺少 .de-cfg__seg 规则");
@@ -147,9 +147,13 @@ test("CSS 用宿主语义令牌画分段控件：令牌在控件自身、标签�
     assert.match(containerMatch[1], new RegExp(`${token}:\\s*var\\(--dsw-alias-`),
       `${token} 必须映射到宿主语义变量`);
   }
-  // 段标签不换行，否则中文档位会竖着叠成一列。
-  assert.match(CSS, /\.de-cfg__seg--block \.de-cfg__seg-item[^{}]*\{[^}]*white-space:\s*nowrap/,
-    "档位标签不换行");
+  // DEC-144：标签超过段宽时换成多行，不再用 nowrap 把文字撑出轨道或裁掉。
+  assert.match(CSS, /\.de-cfg__seg-item\s*\{[^}]*white-space:\s*normal/,
+    "分段标签允许在段宽内换行");
+  assert.match(CSS, /\.de-cfg__seg-item\s*\{[^}]*overflow-wrap:\s*anywhere/,
+    "长单词或连续字符也要能断行");
+  assert.doesNotMatch(CSS, /\.de-cfg__seg--block \.de-cfg__seg-item[^{}]*\{[^}]*white-space:\s*nowrap/,
+    "块级分段不再强制单行");
   // 选中态文字仍是宿主 contrast 变量；DEC-142 起统一高亮由滑块用 --de-accent 承担。
   const activeMatch = /^\.de-cfg__seg-item\[aria-pressed="true"\]\s*\{([\s\S]*?)\}/m.exec(CSS);
   assert.ok(activeMatch, "CSS 缺少选中态规则");

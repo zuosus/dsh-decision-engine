@@ -2,6 +2,28 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-144 分段标签超过 tab 宽度时多行显示（2026-12-18）
+
+**背景**：用户要求 segmented control 里 tab 文字超过 tab 宽度时用多行显示。DEC-107/110/142 为了两档/四档/三档等高曾用 `white-space: nowrap` 把标签钉成单行；窄屏或较长标签（如英文长档位名、较长的中文选项）会被迫撑宽等宽轨道或被裁切。
+
+**决定**：
+
+1. **基础段允许换行并居中**：`.de-cfg__seg-item` 改为 `white-space: normal; overflow-wrap: anywhere; text-align: center`，同时直接具备 `display:flex; align-items:center; justify-content:center; min-width:0`，让多行文字在各自等宽列内水平、垂直居中；长单词/连续字符也能断行，不会撑破 `grid-auto-columns: 1fr` 的轨道。
+2. **块级修饰只补尺寸**：`.de-cfg__seg--block .de-cfg__seg-item` 删除 `white-space: nowrap` 与重复的居中声明，只保留 `min-width:0`、`min-height`、`padding`、字号与行高。
+3. **等高与滑块不受影响**：容器保持 `align-items: stretch`，同一分段控件内各按钮随最高者等高；`.de-cfg__seg-thumb` 仍按 `top/bottom:2px` 覆盖整段高度，多行时高亮块完整包住文字，切换动画保持原有 `transform` 过渡。
+4. **测试同步**：`test/segmented-control-unified.test.js` 新增 1 条（normal/anywhere/居中/flex/min-width:0/无 nowrap/无 overflow hidden/等高）；更新 `test/tolerance-design.test.js`、`test/tolerance-segmented-unified.test.js`、`test/client-ui.test.js` 中钉住 `nowrap` 的旧断言。
+
+**为什么**：等宽列与滑块已经保证同组视觉一致，单行 `nowrap` 只会把内容挤出轨道；允许在列宽内换行并保持整组等高，才能兼顾可读性与对齐。
+
+**验证**：
+
+- 先红后绿：新增/更新的换行断言在改 CSS 前 3 条失败，改后通过。
+- 全量 `node --import ./test/support/offline.mjs --test test/` **1442/1442** 通过；`node scripts/build-client.mjs --check`、`node --check lib/client.js`、`node scripts/verify-wiring.mjs` 通过。
+- Playwright：420px 视口下块级两档与任务档位三档各换为 2 行且同组各段等高（42.38px）、等宽、无裁切、滑块与选中段对齐且覆盖整段高度；320px 视口下内联分派偏好三段各 82px 宽、均 2 行（高 36.6px），分段宽度 256px 适配控件，页面无横向溢出；未选中背景仍透明，滑块位置与动画保持正常。
+
+**改动文件**：`lib/client.config.css`、`lib/client.js`（重建）、`test/segmented-control-unified.test.js`、`test/tolerance-design.test.js`、`test/tolerance-segmented-unified.test.js`、`test/client-ui.test.js`、`DECISIONS.md`。
+
+
 ## DEC-143 设置页分段控件统一为透明未选中 + 统一高亮滑块（2026-12-18）
 
 **背景**：用户反馈本插件设置页里的 segmented control 有三种样式：未选中 tab title 没有背景色（块级分段与任务档位分页）、未选中带灰色背景（`.de-cfg__control button[aria-pressed]` 通用规则把 `.de-cfg__seg-item` 也铺上了边框色）、以及「守卫行为」决策点按 `data-tone` 给 enforce / observe 不同高亮色。用户要求统一为没有背景色的样式、高亮颜色统一，并给 tab 选中增加高亮移动动画。

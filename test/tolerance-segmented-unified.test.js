@@ -168,12 +168,16 @@ test("分段控件 CSS 在 .de-settings 内外都生效：外框在容器、段�
   const block = rule(".de-cfg__seg--block");
   assert.match(block, /display:\s*grid/, "块级容器横排四档");
   assert.match(block, /width:\s*100%/, "容器占满正文列");
-  // 段：透明外框（基础规则），块级只补尺寸。
+  // 段：透明外框（基础规则），块级只补尺寸。DEC-144：超宽标签换行。
   const item = rule(".de-cfg__seg--block .de-cfg__seg-item");
-  assert.match(item, /white-space:\s*nowrap/, "标签不换行");
+  assert.doesNotMatch(item, /white-space:\s*nowrap/, "块级分段不再强制单行");
   const baseItem = rule(".de-cfg__seg-item");
   assert.match(baseItem, /border:\s*1px\s+solid\s+transparent/, "段自身不画可见外框");
   assert.match(baseItem, /background:\s*transparent/, "未选中段没有背景色");
+  assert.match(baseItem, /white-space:\s*normal/, "段标签超宽时换成多行");
+  assert.match(baseItem, /overflow-wrap:\s*anywhere/, "长标签可断行，不撑破等宽轨道");
+  assert.match(baseItem, /display:\s*flex/, "段按钮用 flex 让多行文字垂直居中");
+  assert.match(baseItem, /text-align:\s*center/, "多行文字水平居中");
   // DEC-142 起高亮统一由单个滑块承担：选中段自身透明、文字反色。
   const thumb = rule(".de-cfg__seg-thumb");
   assert.match(thumb, /background:\s*var\(--de-accent\)/, "滑块用 --de-accent 统一高亮");

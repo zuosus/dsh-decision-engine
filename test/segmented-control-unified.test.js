@@ -253,3 +253,19 @@ test("CSS 统一：未选中透明、选中统一 accent、滑块 transform 过�
   );
 });
 
+test("标签超过 tab 宽度时多行显示：不 nowrap、不裁切、不撑破等宽轨道", () => {
+  const base = cssRule(".de-cfg__seg-item");
+  assert.match(base, /white-space:\s*normal/, "允许在段宽内换行");
+  assert.match(base, /overflow-wrap:\s*anywhere/, "长单词或连续字符可断行");
+  assert.match(base, /text-align:\s*center/, "多行文字水平居中");
+  assert.match(base, /display:\s*flex/, "段按钮用 flex 垂直居中多行文字");
+  assert.match(base, /align-items:\s*center/);
+  assert.match(base, /justify-content:\s*center/);
+  assert.match(base, /min-width:\s*0/, "grid 项可收缩到列宽，不被长标签撑开");
+  const blockItem = cssRule(".de-cfg__seg--block .de-cfg__seg-item");
+  assert.doesNotMatch(blockItem, /white-space:\s*nowrap/, "块级分段不再强制单行");
+  assert.doesNotMatch(blockItem, /overflow:\s*hidden/, "不裁切换行后的标签");
+  const seg = cssRule(".de-cfg__seg");
+  assert.match(seg, /align-items:\s*stretch/, "多行时各段仍等高，滑块覆盖整段高度");
+});
+
