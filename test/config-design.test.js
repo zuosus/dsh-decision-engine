@@ -355,6 +355,17 @@ test("任务档位模型名只靠文字颜色区分：CSS 覆盖通用按钮的�
   assert.ok(generic >= 0 && specific > generic, "模型名的文字色规则必须排在通用 aria-pressed 背景规则之后");
 });
 
+test("胶囊标签有统一的圆角与语义色规则（DEC-138）", () => {
+  assert.ok(css.trim(), "configuration stylesheet must exist");
+  assert.match(css, /\.de-settings \.de-pill\b[^{}]*\{[^{}]*border-radius:\s*999px/, "胶囊必须有全圆角");
+  for (const tone of ["neutral", "info", "success", "warn", "danger", "violet"]) {
+    assert.match(css, new RegExp(`\\.de-settings \\.de-pill--${tone}\\b`), `缺少色调类 de-pill--${tone}`);
+  }
+  for (const effort of ["off", "low", "medium", "high", "max", "default"]) {
+    assert.match(css, new RegExp(`\\.de-pill--effort\\[data-effort="${effort}"\\]`), `缺少强度色 ${effort}`);
+  }
+});
+
 test("配置页必须自己注入样式表：真实宿主里没有别处会注（DEC-104 回归）", () => {
   // 回归事故：DEC-104 把四个折叠分组改成五个一级 tab 时，注入样式的那个
   // `useEffect` 是和折叠状态绑在一起的，删折叠逻辑时被一起删掉了。结果在

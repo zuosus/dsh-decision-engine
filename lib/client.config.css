@@ -579,16 +579,8 @@
   font-weight: 600;
   line-height: 1.5;
 }
-.de-settings .de-task-tier__effort-badge {
-  flex: none;
-  padding: 1px 8px;
-  border: 1px solid var(--de-border);
-  border-radius: 999px;
-  color: var(--de-muted);
-  font-size: 11px;
-  line-height: 1.6;
-  white-space: nowrap;
-}
+/* 档位策略徽标的视觉由下方的 .de-pill 规则统一接管（DEC-138）。 */
+.de-settings .de-task-tier__effort-badge { flex: none; }
 .de-settings .de-task-tier__card-hint {
   margin: 0 0 var(--de-space-1);
   color: var(--de-muted);
@@ -639,7 +631,9 @@
 }
 .de-settings .de-task-tier__model-name { font-weight: 500; }
 .de-settings .de-task-tier__model-id { opacity: .5; font-size: 11px; }
-.de-settings .de-task-tier__model-effort { opacity: .75; font-size: 10px; }
+.de-settings .de-task-tier__model-effort { display: inline-flex; align-items: center; gap: 4px; }
+/* 未选中模型的胶囊稍淡，保持「已选 / 未选」的层级（选中态由文字色承担）。 */
+.de-settings button.de-task-tier__model[aria-pressed="false"] .de-pill { opacity: .78; }
 .de-settings .de-task-tier__tag,
 .de-settings .de-task-tier__warning {
   color: var(--de-muted);
@@ -664,6 +658,67 @@
   line-height: 1.6;
   margin-top: var(--de-space-2);
 }
+/* 胶囊标签（DEC-138）：思考强度、状态、档位策略、不可用路由统一用带语义色的
+ * 胶囊呈现，不再把元信息混在正文里当纯文本。
+ * 颜色由 --de-pill-accent 驱动；支持 color-mix 时铺一层同色淡底与描边，
+ * 不支持时退回中性表面色；深浅主题都跟随宿主令牌。 */
+.de-settings .de-pill {
+  --de-pill-accent: var(--de-muted);
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0 7px;
+  border: 1px solid var(--de-border);
+  border-radius: 999px;
+  background: var(--de-surface);
+  color: var(--de-pill-accent);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.65;
+  letter-spacing: .01em;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+@supports (background: color-mix(in srgb, Canvas 10%, transparent)) {
+  .de-settings .de-pill {
+    border-color: color-mix(in srgb, var(--de-pill-accent) 30%, transparent);
+    background: color-mix(in srgb, var(--de-pill-accent) 12%, transparent);
+  }
+}
+.de-settings .de-pill--neutral { --de-pill-accent: var(--de-muted); }
+.de-settings .de-pill--info { --de-pill-accent: var(--dsw-alias-state-business-primary, #2563eb); }
+.de-settings .de-pill--success { --de-pill-accent: var(--dsw-alias-state-success-primary, #0e7a5f); }
+.de-settings .de-pill--warn { --de-pill-accent: var(--dsw-alias-state-warn-primary, #d9822b); }
+.de-settings .de-pill--danger { --de-pill-accent: var(--dsw-alias-state-error-primary, #dc2626); }
+/* 思考强度色阶：越强越紫——off 灰绿 → low 绿 → medium 青 → high 蓝 → max 紫。
+ * 没有宿主令牌的固定色相先写纯色兜底，支持 color-mix 时再与正文色混合：
+ * 浅色主题混一点深、深色主题混一点浅，两套主题下小字号都保持足够对比度。
+ * default 是「跟随默认」而非某一档强度，用虚线描边的中性胶囊区分。 */
+.de-settings .de-pill--violet { --de-pill-hue: #8b5cf6; --de-pill-accent: var(--de-pill-hue); }
+.de-settings .de-pill--effort[data-effort="off"] { --de-pill-accent: var(--de-muted); }
+.de-settings .de-pill--effort[data-effort="minimal"] { --de-pill-hue: #64748b; --de-pill-accent: var(--de-pill-hue); }
+.de-settings .de-pill--effort[data-effort="low"] { --de-pill-accent: var(--dsw-alias-state-success-primary, #0e7a5f); }
+.de-settings .de-pill--effort[data-effort="medium"] { --de-pill-hue: #0d9488; --de-pill-accent: var(--de-pill-hue); }
+.de-settings .de-pill--effort[data-effort="high"] { --de-pill-hue: #2563eb; --de-pill-accent: var(--de-pill-hue); }
+.de-settings .de-pill--effort[data-effort="max"] { --de-pill-hue: #7c3aed; --de-pill-accent: var(--de-pill-hue); }
+.de-settings .de-pill--effort[data-effort="default"] { --de-pill-accent: var(--de-muted); }
+@supports (color: color-mix(in srgb, Canvas 50%, black)) {
+  .de-settings .de-pill--violet,
+  .de-settings .de-pill--effort[data-effort="minimal"],
+  .de-settings .de-pill--effort[data-effort="medium"],
+  .de-settings .de-pill--effort[data-effort="high"],
+  .de-settings .de-pill--effort[data-effort="max"] {
+    --de-pill-accent: color-mix(in srgb, var(--de-pill-hue) 68%, var(--de-text));
+  }
+}
+.de-settings .de-pill--default { border-style: dashed; }
+.de-settings .de-task-tier__warning--pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
 @container (max-width: 640px) {
   .de-settings .de-task-tier__cards { grid-template-columns: 1fr; }
 }

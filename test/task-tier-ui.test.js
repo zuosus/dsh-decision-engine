@@ -641,7 +641,183 @@ test("跟随默认：宿主声明了 defaultEffort 时显示具体档位（DEC-1
   }
 });
 
-// ---------------------------------------------------------------- 额度耗尽冷却（DEC-129）
+// ---------------------------------------------------------------- 胶囊标签（DEC-138）
+
+/** 胶囊标签查找：class 里带 de-pill 的节点。 */
+function pillsOf(node) {
+  return findAll(node, (item) => String(item.props?.className ?? "").split(/\s+/).includes("de-pill"));
+}
+
+test("思考强度值渲染成胶囊标签：显式强度按档位带色，跟随默认单独一档（DEC-138）", async () => {
+  const page = await render({
+    status: stateWith({
+      taskTierCriticalModels: ["strong/pro"],
+      taskTierRegularModels: ["mid/std"],
+      taskTierInfo: {
+        effortPlan: {
+          critical: { mode: "highest", offered: ["high", "max"], routes: [{ route: "strong/pro", effort: "max", defaultEffort: null, published: true }] },
+          regular: { mode: "default", offered: ["low", "medium"], routes: [{ route: "mid/std", effort: null, defaultEffort: "medium", published: true }] },
+          tool: { mode: "low", offered: [], routes: [] },
+        },
+        invalidRoutes: { critical: [], regular: [], tool: [] },
+      },
+    }),
+  });
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    // 显式强度：胶囊写强度 id，并带 data-effort 供 CSS 上色。
+    const critical = fieldRow(section, "taskTierCriticalModels");
+    const effortWrap = findAll(critical, (node) => node.props?.["key"] === "task-tier-model-effort")[0];
+    assert.ok(effortWrap !== undefined, "已选模型要显示思考强度");
+    const effortPill = pillsOf(effortWrap)[0];
+    assert.ok(effortPill !== undefined, "思考强度必须是胶囊标签，而不是纯文本");
+    assert.ok(String(effortPill.props.className).includes("de-pill--effort"), `强度胶囊要有专用类：${effortPill.props.className}`);
+    assert.equal(effortPill.props["data-effort"], "max", "胶囊要带强度 id 供 CSS 按档位上色");
+    assert.ok(textOf(effortPill).join(" ").includes("max"));
+    // 跟随默认：data-effort=default，并且宿主声明的那一档写在胶囊里。
+    const regular = fieldRow(section, "taskTierRegularModels");
+    const defaultPill = pillsOf(findAll(regular, (node) => node.props?.["key"] === "task-tier-model-effort")[0])[0];
+    assert.ok(defaultPill !== undefined, "跟随默认也必须是胶囊标签");
+    assert.equal(defaultPill.props["data-effort"], "default");
+    const defaultText = textOf(defaultPill).join(" ");
+    assert.ok(defaultText.includes("medium"), `默认胶囊要带宿主声明的档位：${defaultText}`);
+    assert.ok(defaultText.includes("跟随默认"), `默认胶囊要标出「跟随默认」：${defaultText}`);
+    assert.ok(!defaultText.includes("未声明"), `宿主声明了 defaultEffort 时不应说未声明：${defaultText}`);
+  } finally {
+    page.restore();
+  }
+});
+
+test("跟随默认（未声明）也是胶囊，且不写死颜色（DEC-138）", async () => {
+  const page = await render({
+    status: stateWith({
+      taskTierCriticalModels: ["quiet/model"],
+      modelCatalog: {
+        ...stateWith().modelCatalog,
+        models: [{ provider: "quiet", model: "model", name: "Model", route: "quiet/model", label: "Quiet · Model", efforts: [] }],
+      },
+      taskTierInfo: {
+        effortPlan: {
+          critical: { mode: "highest", offered: [], routes: [{ route: "quiet/model", effort: null, defaultEffort: null, published: false }] },
+          regular: { mode: "default", offered: [], routes: [] },
+          tool: { mode: "low", offered: [], routes: [] },
+        },
+        invalidRoutes: { critical: [], regular: [], tool: [] },
+      },
+    }),
+  });
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
+    const pill = pillsOf(findAll(row, (node) => node.props?.["key"] === "task-tier-model-effort")[0])[0];
+    assert.ok(pill !== undefined);
+    assert.ok(textOf(pill).join(" ").includes("未声明"), textOf(pill).join(" "));
+    assert.equal(pill.props.style, undefined, "颜色一律走 CSS 语义类，不在行内写死");
+  } finally {
+    page.restore();
+  }
+});
+
+test("强度状态徽标是带语义色的胶囊：状态不同、色调不同（DEC-138）", async () => {
+  const cases = [
+    ["pending", "info"],
+    ["unverified", "warn"],
+    ["none", "danger"],
+    ["unprobed", "neutral"],
+    ["stale", "warn"],
+    ["inapplicable", "neutral"],
+  ];
+  for (const [effortStatus, tone] of cases) {
+    const page = await render({
+      status: stateWith({
+        taskTierCriticalModels: ["quiet/model"],
+        modelCatalog: {
+          ...stateWith().modelCatalog,
+          models: [{ provider: "quiet", model: "model", name: "Model", route: "quiet/model", label: "Quiet · Model", efforts: [], effortStatus, probeable: true, declarable: true }],
+        },
+      }),
+    });
+    try {
+      const badge = findAll(sectionOf(page.tree, "taskTier"), (node) => node.props?.["data-effort-status"] === effortStatus)[0];
+      assert.ok(badge !== undefined, `${effortStatus} 应渲染状态徽标`);
+      const classes = String(badge.props.className).split(/\s+/);
+      assert.ok(classes.includes("de-pill"), `${effortStatus} 状态徽标应是胶囊：${badge.props.className}`);
+      assert.equal(badge.props["data-tone"], tone, `${effortStatus} 应有自己的色调`);
+      assert.equal(badge.props.style, undefined, `${effortStatus} 不应回落到行内颜色`);
+    } finally {
+      page.restore();
+    }
+  }
+});
+
+test("隐藏 / 冷却 / 可写入声明层三类标记统一是胶囊（DEC-138）", async () => {
+  const page = await render({
+    status: stateWith({
+      taskTierCriticalModels: ["hidden/model"],
+      modelCatalog: {
+        ...stateWith().modelCatalog,
+        models: [
+          { provider: "hidden", model: "model", name: "Hidden", route: "hidden/model", label: "Hidden · Model", efforts: [], hidden: true, effortStatus: "pending", declarable: true },
+          { provider: "mid", model: "fast", name: "Fast", route: "mid/fast", label: "Mid · Fast", efforts: ["low"] },
+        ],
+      },
+      modelCooldown: [{ provider: "mid", model: "fast", route: "mid/fast", remainingMs: 3 * 60 * 60 * 1000, hits: 2, status: 419, message: "insufficient balance" }],
+    }),
+  });
+  try {
+    const rows = findAll(sectionOf(page.tree, "taskTier"), (node) => node.type === "button" && node.props["data-route"] !== undefined);
+    const hidden = rows.find((node) => node.props["data-route"] === "hidden/model");
+    const hiddenPill = pillsOf(hidden).find((node) => textOf(node).join(" ").includes("已在模型选择器中被隐藏"));
+    assert.ok(hiddenPill !== undefined, "隐藏标记应是胶囊");
+    assert.equal(hiddenPill.props["data-tone"], "neutral");
+    const declarable = pillsOf(hidden).find((node) => textOf(node).join(" ").includes("可写入声明层"));
+    assert.ok(declarable !== undefined, "可写入声明层应是胶囊");
+    assert.equal(declarable.props["data-tone"], "info");
+    const fast = rows.find((node) => node.props["data-route"] === "mid/fast");
+    const cooling = pillsOf(fast).find((node) => textOf(node).join(" ").includes("额度耗尽"));
+    assert.ok(cooling !== undefined, "冷却标记应是胶囊");
+    assert.equal(cooling.props["data-tone"], "warn");
+  } finally {
+    page.restore();
+  }
+});
+
+test("档位头部的强度策略徽标也是胶囊，并按档位着色（DEC-138）", async () => {
+  const page = await render();
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    for (const [tierId, effort] of [["critical", "max"], ["regular", "default"], ["tool", "low"]]) {
+      const card = findAll(section, (node) => node.props?.["data-tier-group"] === tierId)[0];
+      const badge = findAll(card, (node) => String(node.props?.className ?? "").includes("de-task-tier__effort-badge"))[0];
+      assert.ok(badge !== undefined, `${tierId} 应有强度策略徽标`);
+      assert.ok(String(badge.props.className).split(/\s+/).includes("de-pill"), `${tierId} 徽标应是胶囊`);
+      assert.equal(badge.props["data-effort"], effort, `${tierId} 徽标应带自己的强度色`);
+    }
+  } finally {
+    page.restore();
+  }
+});
+
+test("不可用路由逐条渲染成胶囊，整句说明保留（DEC-138）", async () => {
+  const page = await render({
+    status: stateWith({
+      taskTierInfo: {
+        effortPlan: {},
+        invalidRoutes: { critical: [{ route: "sensenova-pool/glm-5.3", reason: "hidden" }, { route: "modelscopeai/x", reason: "unknown-provider" }], regular: [], tool: [] },
+      },
+    }),
+  });
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
+    const text = textOf(row).join(" ");
+    assert.ok(text.includes("以下路由当前不可用，已跳过："), text);
+    const skipPills = pillsOf(row).filter((node) => String(node.props.className).includes("de-pill--danger") && node.props["data-skip-route"] !== undefined);
+    assert.equal(skipPills.length, 2, "两条不可用路由各一个胶囊");
+    assert.ok(textOf(skipPills[0]).join(" ").includes("sensenova-pool/glm-5.3"));
+    assert.ok(textOf(skipPills[1]).join(" ").includes("provider 未注册"));
+  } finally {
+    page.restore();
+  }
+});
 
 test("冷却徽标：额度耗尽的路由在模型按钮上标出剩余时间，且不可新选", async () => {
   const page = await render({

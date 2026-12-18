@@ -1,6 +1,30 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+
+## DEC-138 任务档位页的思考强度与状态改用彩色胶囊标签（2026-12-18）
+
+**背景**：用户反馈任务档位页的信息 UI 里，思考强度（`max` / `low` / 跟随默认…）与强度状态（未探测、已接受未验证、无可用强度、过期、只能跟随默认）都混在模型名旁边当纯文本，有色也只是有色文字、没有胶囊边界，扫一眼分不出哪段是值、哪段是状态。用户要求改成彩色胶囊标签（colored capsulated / pilled tags）。
+
+**决定**：
+
+1. **新增一套统一胶囊 `.de-pill`**（`lib/client.config.css`，作用域 `.de-settings`）：全圆角（999px）、1px 同色描边、12% 同色淡底（`color-mix`；不支持时退回中性表面色），10.5px / 1.65 行高。结构（`className` + `data-*`）写在分片里，颜色一律在 CSS；不再往行内 `style.color` 写颜色。
+2. **六种语义色调**：`neutral` / `info` / `success` / `warn` / `danger` / `violet`。强度的固定色相（minimal / medium / high / max / violet）在支持 `color-mix` 时再与 `--de-text` 混 32%：浅色主题混深、深色主题混浅，两套主题下小字号都有足够对比度；`low` 用宿主 success 令牌，`off` / `neutral` 用 `--de-muted`。
+3. **思考强度色阶**：`off`（中性）→ minimal（灰蓝）→ low（绿）→ medium（青）→ high（蓝）→ max（紫）；「跟随默认」用 `data-effort="default"` + 虚线描边的中性胶囊，与真实档位区分。胶囊文本保持 `effort: <id>`，宿主声明的默认档仍写进胶囊（`跟随默认（宿主声明 {effort}）` / `跟随默认（未声明）`）。
+4. **状态色调**：pending → info，unverified / stale → warn，none → danger，unprobed / inapplicable → neutral；`EFFORT_STATUS_TONES`（`lib/client-src/43-config-page-effort-actions.js`）的值从「CSS 颜色字符串」改为「色调名」，`data-tone` 与 `de-pill--<tone>` 对应。隐藏 → neutral，额度耗尽 → warn，可写入声明层 → info。
+5. **档位卡片头的强度策略徽标**（最高强度 / 跟随默认 / off / low 优先）也走同一套胶囊，并按档位取 `data-effort`（max / default / low）。
+6. **「以下路由当前不可用，已跳过」**改为前缀说明 + 每条路由一个 danger 胶囊（`data-skip-route`，含原因）；新增词典条目「以下路由当前不可用，已跳过：」供说明单独取用，`{route}（{reason}）` 模板与参数翻译保持不变。
+7. **40 号分片已超 500 行预算**：把胶囊构造与不可用路由渲染拆到 43 号分片（`effortPill(h, effort, text)`、`renderInvalidRoutes(view, tierId, h, t)`）。43 号在 factory 闭包之外（拼接顺序在 42 之后），`h` / `t` 必须显式传参。
+
+**为什么**：胶囊把「值 / 状态」从正文里隔出来，扫一眼就能按色相归类；颜色集中在一个 CSS 文件里而不是散在行内，深浅主题只需改令牌；`data-*` 属性也为测试与后续调整留了稳定钩子。
+
+**验证**：
+
+- 新增 `test/task-tier-ui.test.js` 6 条（强度胶囊与 `data-effort`、跟随默认与未声明、六种状态色调、隐藏/冷却/可声明、档位头部徽标、不可用路由胶囊）与 `test/config-design.test.js` 1 条（圆角 999px、6 个色调类、6 个强度色选择器）；实现前先红（UI 5 条红 + CSS 1 条红）。
+- 全量 `node --import ./test/support/offline.mjs --test test/`最终 **1432/1432** 通过；中途一次运行出现过 `test/sandbox-escalation.test.js` 的「打开且模型判定放行：直接批准，不再弹卡」（调用计数 2 !== 1），单跑该文件 15/15 绿、与本改动无关（DEC-135 已记录同类偶发）。`node scripts/build-client.mjs --check` 同步、`verify-wiring` 通过。
+- Playwright（headless Chromium）渲染「任务档位」页的中/英文 × 浅/深四套组合：38 个胶囊全部 `border-radius: 999px`、有同色淡底与描边，无横向溢出，模型按钮内 0 个胶囊越界；固定色相在浅/深主题下分别得到更深/更浅的实际计算色。
+
+**改动文件**：`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/43-config-page-effort-actions.js`、`lib/client-src/06-i18n-template-dictionary.js`、`lib/client-src/README.md`、`lib/client.config.css`、`lib/client.js`（由 `scripts/build-client.mjs` 重建）、`test/task-tier-ui.test.js`、`test/config-design.test.js`、`DECISIONS.md`。
 ## DEC-137 子代理模型可选复用任务档位：档位标签 + 按档推导强度（2026-12-18）
 
 **背景**：用户指出分派新 subagent 同样需要预测任务所需的 reasoning 强度来决定模型，而任务档位已经有一套「三档模型组 + 按档固定推导强度」的机制，两者却完全不相通（`pointSpawnModel` 不 import `task-tier.js`，候选来自宿主授权清单，强度由 `depth` 分数预测）。用户要求「gracefully 地把它们连起来」。
