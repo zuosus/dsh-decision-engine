@@ -2,6 +2,27 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-140 未选中的模型不显示任何 tag：即使它在别的档位组被选中（2026-12-18）
+
+**背景**：用户要求「没有被选中的 model 就不要显示任何 tag（哪怕在其他 group 被选中也不行）」。DEC-138/139 之后，模型行的强度胶囊原本就只给已选模型；但 hidden、cooling、强度状态、declarable 四类胶囊仍挂在所有模型上，导致每个档位组重复出现一大串与当前选择无关的状态（预览里 38 个胶囊，只有少数属于本组选中项）。
+
+**决定**：
+
+1. 40 号分片里模型行的全部胶囊一律以**本组** `selected`（`current.includes(item.route)`）为前提：hidden、cooling、强度状态、declarable 与既有 effort 胶囊同样门控。未选中的模型只显示模型名 / id，不渲染任何胶囊；跨档共享的模型在每个档位组各自按本组选中态判断。
+2. 未选中但隐藏 / 冷却的模型仍保留 `data-hidden` / `data-cooling` 与禁用逻辑（不可新选），只是不再显示 tag。
+3. 组级提示（不可用路由、缺失路由、已选隐藏模型提示）与卡片头部的强度策略徽标不属于模型行 tag，保持不变。
+
+**为什么**：档位组里大部分模型只是候选项，把它们的探测 / 冷却 / 隐藏状态全铺出来只会淹没已选模型真正会用到的强度信息；胶囊跟着选中态出现，列表才干净。
+
+**验证**：
+
+- `test/task-tier-ui.test.js`：新增「未选中的模型不显示任何 tag：即使它在别的档位组被选中」；更新隐藏/冷却/可声明测试与冷却徽标测试（未选中组零胶囊只禁用，选中组才显示 cooling 与 title），英文冷却测试补选中；先红 2 条后绿。
+- 全量 `node --import ./test/support/offline.mjs --test test/` **1433/1433** 通过；`node scripts/build-client.mjs --check`、`node --check lib/client.js`、`verify-wiring` 通过。
+- Playwright 预览（中/英 × 浅/深）：胶囊总数 38 → 16，只出现在本组选中的行（`strong/pro[max]`、`quiet/model[default, unknown]`、`mid/std[default: medium, unverified]`、`mid/hidden[hidden, default, pending, declarable]`、`cheap/flash[low]`），未选中行零胶囊、无溢出。
+
+**改动文件**：`lib/client-src/40-config-page-task-tier.js`、`lib/client.js`（重建）、`test/task-tier-ui.test.js`、`DECISIONS.md`。
+
+
 ## DEC-139 任务档位的胶囊标签改用短词，完整说明移到 title（2026-12-18）
 
 **背景**：DEC-138 把思考强度与状态改成胶囊后，用户反馈内容仍太长：「Effort levels not probed」要改成 `unknown`，「Hidden in the model picker」只要一个 `hidden`，等等；否则一排长胶囊反而比纯文本更吵。

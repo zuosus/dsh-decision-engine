@@ -763,6 +763,7 @@ test("隐藏 / 冷却 / 可写入声明层三类标记统一是胶囊（DEC-138�
   const page = await render({
     status: stateWith({
       taskTierCriticalModels: ["hidden/model"],
+      taskTierRegularModels: ["mid/fast"],
       modelCatalog: {
         ...stateWith().modelCatalog,
         models: [
@@ -784,11 +785,64 @@ test("隐藏 / 冷却 / 可写入声明层三类标记统一是胶囊（DEC-138�
     assert.ok(declarable !== undefined, "可写入声明层应是短词胶囊 declarable");
     assert.equal(declarable.props["data-tone"], "info");
     assert.ok(String(declarable.props.title).includes("可写入声明层"), `完整说明放 title：${declarable.props.title}`);
-    const fast = rows.find((node) => node.props["data-route"] === "mid/fast");
+    // 冷却胶囊只挂在真正选中它的那一组（regular）的按钮上；critical 组里它未选中，不显示任何 tag。
+    const fast = rows.find((node) => node.props["data-route"] === "mid/fast" && node.props["aria-pressed"] === true);
+    assert.ok(fast !== undefined, "regular 组的 mid/fast 应为选中态");
     const cooling = pillsOf(fast).find((node) => textOf(node).join("") === "cooling");
     assert.ok(cooling !== undefined, "冷却标记应是短词胶囊 cooling");
     assert.equal(cooling.props["data-tone"], "warn");
     assert.ok(String(cooling.props.title).includes("额度耗尽"), `完整说明放 title：${cooling.props.title}`);
+  } finally {
+    page.restore();
+  }
+});
+
+test("未选中的模型不显示任何 tag：即使它在别的档位组被选中（DEC-140）", async () => {
+  const page = await render({
+    status: stateWith({
+      taskTierCriticalModels: [],
+      taskTierRegularModels: ["mid/hidden"],
+      modelCatalog: {
+        ...stateWith().modelCatalog,
+        models: [
+          { provider: "strong", model: "pro", name: "Pro", route: "strong/pro", label: "Strong · Pro", efforts: ["high", "max"] },
+          { provider: "mid", model: "hidden", name: "Hidden", route: "mid/hidden", label: "Mid · Hidden", efforts: [], hidden: true, effortStatus: "pending", declarable: true },
+          { provider: "mid", model: "fast", name: "Fast", route: "mid/fast", label: "Mid · Fast", efforts: ["low"] },
+        ],
+      },
+      taskTierInfo: {
+        effortPlan: {
+          critical: { mode: "highest", offered: [], routes: [] },
+          regular: { mode: "default", offered: [], routes: [{ route: "mid/hidden", effort: null, defaultEffort: null, published: false }] },
+          tool: { mode: "low", offered: [], routes: [] },
+        },
+        invalidRoutes: { critical: [], regular: [], tool: [] },
+      },
+      modelCooldown: [{ provider: "mid", model: "hidden", route: "mid/hidden", remainingMs: 2 * 60 * 60 * 1000, hits: 1, status: 419, message: "insufficient balance" }],
+    }),
+  });
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const rowsIn = (field) => findAll(fieldRow(section, field), (node) => node.type === "button" && node.props["data-route"] !== undefined);
+    // 未选中 mid/hidden 的组（critical）：即使它带着 hidden / cooling / pending / declarable 四个标记，也一个胶囊都不显示。
+    const critical = rowsIn("taskTierCriticalModels");
+    for (const button of critical) {
+      assert.equal(pillsOf(button).length, 0, `未选中的模型不应显示任何 tag：${button.props["data-route"]}`);
+    }
+    const hiddenInCritical = critical.find((node) => node.props["data-route"] === "mid/hidden");
+    assert.ok(hiddenInCritical !== undefined);
+    assert.equal(hiddenInCritical.props.disabled, true, "隐藏 + 冷却且未选中的模型不可新选");
+    assert.equal(textOf(hiddenInCritical).join(" ").replace(/\s+/g, " ").trim(), "Hidden", "未选中时只显示模型名，没有任何 tag 文本");
+
+    // 选中它的那一组（regular）才显示短词胶囊。
+    const regular = rowsIn("taskTierRegularModels");
+    const hiddenInRegular = regular.find((node) => node.props["data-route"] === "mid/hidden");
+    assert.equal(hiddenInRegular.props["aria-pressed"], true);
+    assert.deepEqual(
+      pillsOf(hiddenInRegular).map((node) => textOf(node).join("")),
+      ["hidden", "cooling", "default", "pending", "declarable"],
+      "选中组里才按顺序显示全部胶囊",
+    );
   } finally {
     page.restore();
   }
@@ -833,29 +887,37 @@ test("不可用路由逐条渲染成胶囊，整句说明保留（DEC-138）", a
   }
 });
 
-test("冷却徽标：额度耗尽的路由在模型按钮上标出剩余时间，且不可新选", async () => {
+test("冷却徽标：未选中的组里只禁用不显示 tag；选中它的组才显示 cooling 胶囊与剩余时间（DEC-140）", async () => {
   const page = await render({
     status: stateWith({
       taskTierCriticalModels: ["strong/pro"],
+      taskTierRegularModels: ["mid/fast"],
       modelCooldown: [
         { provider: "mid", model: "fast", route: "mid/fast", remainingMs: 3 * 60 * 60 * 1000, hits: 2, status: 419, message: "insufficient balance" },
       ],
     }),
   });
   try {
-    const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
-    const buttons = findAll(row, (node) => node.type === "button" && node.props["data-route"] !== undefined);
-    const fast = buttons.find((node) => node.props["data-route"] === "mid/fast");
-    assert.ok(fast !== undefined, "冷却中的模型仍要列出来（用户得看见它为什么没生效）");
-    assert.equal(fast.props["data-cooling"], "true");
-    const fastText = textOf(fast).join(" ");
-    const coolingPill = pillsOf(fast).find((node) => textOf(node).join("") === "cooling");
-    assert.ok(coolingPill !== undefined, `冷却徽标只写短词 cooling：${fastText}`);
+    const section = sectionOf(page.tree, "taskTier");
+    // 未选中它的组：模型仍列出来（看得见为什么不能选），但零 tag、只禁用。
+    const critical = findAll(fieldRow(section, "taskTierCriticalModels"), (node) => node.type === "button" && node.props["data-route"] !== undefined);
+    const unselectedFast = critical.find((node) => node.props["data-route"] === "mid/fast");
+    assert.ok(unselectedFast !== undefined, "冷却中的模型仍要列出来（用户得看见它为什么没生效）");
+    assert.equal(unselectedFast.props["data-cooling"], "true");
+    assert.equal(unselectedFast.props.disabled, true, "冷却且未选中的模型不可新选");
+    assert.equal(pillsOf(unselectedFast).length, 0, "未选中的冷却模型不显示任何 tag");
+    assert.equal(textOf(unselectedFast).join(" ").replace(/\s+/g, " ").trim(), "Fast", "未选中时只显示模型名，没有任何 tag 文本");
+    // 选中它的组（regular）：显示 cooling 胶囊，剩余时间与完整说明在 title。
+    const regular = findAll(fieldRow(section, "taskTierRegularModels"), (node) => node.type === "button" && node.props["data-route"] !== undefined);
+    const selectedFast = regular.find((node) => node.props["data-route"] === "mid/fast");
+    assert.equal(selectedFast.props["aria-pressed"], true);
+    assert.notEqual(selectedFast.props.disabled, true);
+    const coolingPill = pillsOf(selectedFast).find((node) => textOf(node).join("") === "cooling");
+    assert.ok(coolingPill !== undefined, `冷却徽标只写短词 cooling：${textOf(selectedFast).join(" ")}`);
     assert.ok(String(coolingPill.props.title).includes("额度耗尽"), `完整说明放 title：${coolingPill.props.title}`);
     assert.ok(String(coolingPill.props.title).includes("3 小时"), `剩余时间放 title：${coolingPill.props.title}`);
-    assert.equal(fast.props.disabled, true, "冷却且未选中的模型不可新选");
     // 未冷却的模型不受影响。
-    const pro = buttons.find((node) => node.props["data-route"] === "strong/pro");
+    const pro = critical.find((node) => node.props["data-route"] === "strong/pro");
     assert.equal(pro.props["data-cooling"], undefined);
     assert.notEqual(pro.props.disabled, true);
   } finally {
@@ -927,6 +989,7 @@ test("英文界面：冷却徽标与区块零中文（DEC-127 的教训）", asy
   const page = await render({
     locale: "en",
     status: stateWith({
+      taskTierCriticalModels: ["strong/pro", "mid/fast"],
       modelCooldown: [
         { provider: "mid", model: "fast", route: "mid/fast", remainingMs: 2 * 60 * 60 * 1000, hits: 1, status: 419, message: "insufficient balance" },
       ],
