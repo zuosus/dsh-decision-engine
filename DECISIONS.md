@@ -2,6 +2,28 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-145 设置面板五个大 tab 改用统一 segmented control（2026-12-18）
+
+**背景**：用户要求整个 setting panel 的大 tab（连接方式 / 守卫行为 / 任务档位 / 记录与展示 / 统计与对比）也使用 segmented control 作为 UI，而不是带下划线的 tab bar。
+
+**决定**：
+
+1. **顶层导航走共享 segmentedControl**：`39-config-page-render.js` 的 `tabBar` 从手写五个按钮改为 `segmentedControl({ block: true, role: "group", ariaLabel: t("决策引擎"), className: "de-settings__tabs", attrs: { key: "tabs" }, items: ... })`。容器带 `de-cfg__seg de-cfg__seg--block de-settings__tabs` 与单个滑块，五段等宽占满正文列，复用 DEC-143 的统一 accent 高亮与 220ms 滑动动画、DEC-144 的多行换行规则。
+2. **保留导航语义与行为**：每段仍带 `key=item.id` 与 `onClick={() => setTab(item.id)}`；选中态同时写 `aria-pressed=true`（分段控件）与 `aria-current="page"`（页面级导航），两项始终指向同一 tab。统计 tab 的 `de-tab__warn` 图标与说明仍只在 slowCallActive 时出现，标题与图标包进 `.de-tab__content` 以便窄屏一起换行居中。
+3. **移除旧 tab bar 样式**：`client.config.css` 删除 `.de-settings__tabs` 的下边框/横排 baseline 布局，以及 `.de-settings__tabs button` 的下划线、hover 边框和 `[aria-current="page"]` 规则；只留 `.de-settings__tabs` 的底部间距、`.de-tab__content` 的居中换行排布与 `.de-tab__warn` 的警示色。
+4. **测试同步**：`test/segmented-control-unified.test.js` 新增 2 条（顶层五段 segmented control 的 DOM/滑块/索引/aria 状态；旧 tab bar 下划线样式已移除）；更新 `test/client-ui.test.js` 的 tab 选中态用例断言 `aria-pressed` 与 `aria-current` 同指一项；`test/config-design.test.js` 的行内开关 aria-labelledby 检查排除页面级导航按钮（它们由组 aria-label 与按钮文字命名）。
+
+**为什么**：顶层导航与页内分段控件本质都是「同一组互斥取值里选一个」，保留两套视觉（下划线 tab bar vs 分段控件）只会让页面像两种组件拼起来；统一后视觉语言、滑动高亮与键盘/读屏语义都收口到同一入口。
+
+**验证**：
+
+- 先红后绿：新增/更新的 3 条断言在实现前失败，实现后通过；相关 207 条测试全绿。
+- 全量 `node --import ./test/support/offline.mjs --test test/` **1444/1444** 通过；`node scripts/build-client.mjs --check`、`node --check lib/client.js`、`node scripts/verify-wiring.mjs` 通过。
+- Playwright：1100px 视口五段等宽 202.8px、单行、无横向溢出；390px 视口五段等宽 60.8px、全部多行且同高 58.38px、无裁切、页面不溢出；容器无下划线但保留分段控件圆角外框与 24px 底距；未选中背景透明、选中文字为对比色、滑块 accent 色；统计 tab 的 ⚠ 图标在按钮内可见；从第 1 段切到第 5 段时滑块中途位置位于起终点之间（39 → 586.67 → 698.19）并最终与选中段精确对齐（698.1875），触发 transform transitionend。
+
+**改动文件**：`lib/client-src/39-config-page-render.js`、`lib/client.config.css`、`lib/client.js`（重建）、`test/segmented-control-unified.test.js`、`test/client-ui.test.js`、`test/config-design.test.js`、`DECISIONS.md`。
+
+
 ## DEC-144 分段标签超过 tab 宽度时多行显示（2026-12-18）
 
 **背景**：用户要求 segmented control 里 tab 文字超过 tab 宽度时用多行显示。DEC-107/110/142 为了两档/四档/三档等高曾用 `white-space: nowrap` 把标签钉成单行；窄屏或较长标签（如英文长档位名、较长的中文选项）会被迫撑宽等宽轨道或被裁切。

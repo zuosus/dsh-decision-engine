@@ -1946,7 +1946,7 @@ function blockAt(at, label) {
 //
 //   - tab 栏恰好五个按钮，顺序固定：连接方式 / 守卫行为 / 任务档位 /
 //     记录与展示 / 统计与对比；
-//   - 选中态只由 `aria-current="page"` 表达，点按钮走 setTab；
+//   - 顶层导航是统一 segmented control：aria-pressed + aria-current="page" 标出当前项，点按钮走 setTab；
 //   - 五组正文都挂在树里，只有非当前组带 `hidden`（切 tab 不丢草稿）；
 //   - 每一组的内容仍归属正确的那一组（不是「页面上随便有这个字」）。
 
@@ -2016,15 +2016,31 @@ test("配置页顶层是五个 tab：四组配置加统计（记录与展示合�
   });
 });
 
-test("tab 选中态只由 aria-current=page 表达，点击走 setTab", async () => {
+test("顶层导航是统一 segmented control：aria-pressed + aria-current=page 标出当前项，点击走 setTab", async () => {
   const { tree } = await render(stateWith({}), {
     slots: { [SLOTS.decisions]: decisionsFixture, [SLOTS.tab]: "guard" },
   });
+  const bar = findNode(tree, (node) => node.props?.key === "tabs");
+  assert.ok(bar !== undefined, "找不到顶层分段导航");
+  for (const name of ["de-cfg__seg", "de-cfg__seg--block", "de-settings__tabs"]) {
+    assert.ok((bar.props.className ?? "").split(/\s+/).includes(name), `顶层导航缺 ${name}`);
+  }
+  assert.equal(bar.props["data-seg-sliding"], "true");
+  assert.equal(bar.props["data-seg-count"], "5");
+  assert.equal(
+    (bar.children ?? []).filter((child) => (child?.props?.className ?? "").split(/\s+/).includes("de-cfg__seg-thumb")).length,
+    1,
+    "顶层导航也只有一个滑动高亮块",
+  );
   const buttons = tabButtons(tree);
+  assert.equal(buttons.filter((button) => button.props["aria-pressed"] === true).length, 1, "恰好一个 tab 被 aria-pressed 标为选中");
   const current = buttons.filter((button) => button.props["aria-current"] === "page");
   assert.equal(current.length, 1, "恰好一个 tab 处于选中态");
   assert.equal(current[0].props.key, "guard", "选中的应是注入的 guard tab");
+  assert.equal(current[0].props["aria-pressed"], true, "aria-current 与 aria-pressed 必须指向同一项");
   for (const button of buttons) {
+    assert.ok((button.props.className ?? "").split(/\s+/).includes("de-cfg__seg-item"), "顶层 tab 必须复用 de-cfg__seg-item");
+    assert.equal(Object.hasOwn(button.props, "aria-pressed"), true, "每个顶层 tab 都应有 aria-pressed");
     assert.equal(typeof button.props.onClick, "function", `${button.props.key} tab 应可点击`);
   }
 });

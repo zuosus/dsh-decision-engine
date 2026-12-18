@@ -41,50 +41,24 @@
   font-size: 12px;
   line-height: 1.4;
 }
-/* Tab bar: five equal-weight labels on one baseline. The active tab is marked
- * by weight + a full-strength underline, not by a filled chip — a row of five
- * filled blocks reads as five buttons competing for attention, which is exactly
- * what makes a settings page look noisy. */
+/* 顶层五个大 tab（DEC-145）：不再画下划线 tab bar，改用统一 segmented control。
+ * 外观、滑块动画与换行规则全部来自 .de-cfg__seg*；这里只保留与正文的间距，
+ * 以及统计 tab 报警图标与文字一起换行居中所需的内部排布。 */
 .de-settings__tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--de-space-3) !important;
+  margin: 0 !important;
   margin-bottom: var(--de-space-3) !important;
-  border-bottom: 1px solid var(--de-border);
-  border-color: var(--de-border) !important;
 }
-.de-settings__tabs button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  /* 2px of bottom padding + the 2px underline keeps text off the rule. */
-  margin: 0 0 -1px !important;
-  padding: 0 0 6px !important;
-  border: 0 !important;
-  border-bottom: 2px solid transparent !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  color: var(--de-muted) !important;
-  font-size: 13px;
-  line-height: 1.5;
-  opacity: 1 !important;
-  transition: color var(--de-transition), border-color var(--de-transition);
+.de-settings__tabs .de-tab__content {
+  display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 4px; min-width: 0; max-width: 100%;
 }
-.de-settings__tabs button:hover {
-  color: var(--de-text) !important;
-  border-bottom-color: var(--de-border) !important;
+.de-settings__tabs .de-tab__label {
+  white-space: normal; overflow-wrap: anywhere; text-align: center;
 }
-.de-settings__tabs button[aria-current="page"] {
-  border-bottom-color: var(--de-text) !important;
-  color: var(--de-text) !important;
-  font-weight: 600 !important;
-}
-/* Slow-call warning: the icon sits right of the tab title, never wraps away from it. */
-.de-settings__tabs .de-tab__label { white-space: nowrap; }
 .de-settings__tabs .de-tab__warn {
   display: inline-flex;
   align-items: center;
+  flex: none;
   color: var(--dsw-alias-state-warn-primary, #d9822b);
   font-size: 12px;
   line-height: 1;

@@ -143,7 +143,13 @@ test("provider row owns its grid of labelled buttons", async () => {
 
 test("config toggles have readable, unique aria-labelledby targets", async () => {
   const root = await render();
-  const toggles = nodes(root, (node) => Object.hasOwn(node.props, "aria-pressed") || node.props.role === "switch");
+  // DEC-145：顶层分区导航改用 segmented control 后也带 aria-pressed；它是
+  // 页面级导航（按钮文字即名称、容器有 aria-label），不属于配置行内的开关，
+  // 不要求挂到某个 de-cfg-field-* 标签上。
+  const topNav = nodes(root, (node) => hasClass(node, "de-settings__tabs"))[0];
+  assert.ok(topNav, "top-level segmented navigation missing");
+  const topNavButtons = new Set(nodes(topNav, (node) => node.type === "button"));
+  const toggles = nodes(root, (node) => (Object.hasOwn(node.props, "aria-pressed") || node.props.role === "switch") && !topNavButtons.has(node));
   assert.ok(toggles.length, "default configuration must render toggles");
   for (const toggle of toggles) associatedLabel(root, toggle);
 });

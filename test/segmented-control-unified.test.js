@@ -154,6 +154,13 @@ function findAll(node, predicate = () => true, out = []) {
 const hasClass = (node, name) => (node.props?.className ?? "").split(/\s+/).includes(name);
 const isSeg = (node) => node.type === "div" && hasClass(node, "de-cfg__seg");
 const buttonsOf = (node) => (node.children ?? []).filter((child) => child?.type === "button");
+const textOf = (node, out = []) => {
+  if (node === null || node === undefined || node === false) return out;
+  if (typeof node === "string" || typeof node === "number") { out.push(String(node)); return out; }
+  if (Array.isArray(node)) { node.forEach((child) => textOf(child, out)); return out; }
+  if (typeof node === "object") textOf(node.children, out);
+  return out;
+};
 const cssRule = (selector) => {
   const marker = "\n" + selector + " {";
   const hit = CSS.indexOf(marker);
@@ -210,6 +217,38 @@ test("切换选中项只改 --de-seg-index：滑块位置随选中段移动", as
   assert.equal(timing.props.style["--de-seg-index"], "1", "判定时机第二档选中");
   const delegate = segs.find((seg) => seg.props["data-field"] === "delegatePreference");
   assert.equal(delegate.props.style["--de-seg-index"], "1", "分派偏好默认档在中间");
+});
+
+test("顶层五个大 tab 用 segmented control 代替 tab bar（DEC-145）", async () => {
+  const root = await render();
+  const top = findAll(root, (node) => isSeg(node) && hasClass(node, "de-settings__tabs"))[0];
+  assert.ok(top, "顶层导航必须是带 de-settings__tabs 标记的 de-cfg__seg 分段控件");
+  assert.ok(hasClass(top, "de-cfg__seg--block"), "五个大 tab 占满正文列");
+  assert.equal(top.props["data-seg-sliding"], "true");
+  assert.equal(top.props["data-seg-count"], "5");
+  assert.equal(top.props.style["--de-seg-index"], "1", "注入的当前 tab 是 guard（第 2 项）");
+  assert.equal(top.props.role, "group");
+  assert.equal(top.props["aria-label"], "决策引擎");
+  assert.equal((top.children ?? []).filter((child) => hasClass(child, "de-cfg__seg-thumb")).length, 1, "顶层导航也只有一个滑块");
+  const buttons = buttonsOf(top);
+  assert.equal(buttons.length, 5);
+  assert.deepEqual(buttons.map((button) => textOf(button).join("")), ["连接方式", "守卫行为", "任务档位", "记录与展示", "统计与对比"]);
+  assert.deepEqual(buttons.map((button) => button.props.key), ["connection", "guard", "taskTier", "record", "stats"]);
+  assert.deepEqual(buttons.map((button) => button.props["aria-pressed"]), [false, true, false, false, false]);
+  assert.deepEqual(buttons.map((button) => button.props["aria-current"]), [undefined, "page", undefined, undefined, undefined]);
+  for (const button of buttons) {
+    assert.ok(hasClass(button, "de-cfg__seg-item"), "顶层 tab 复用 de-cfg__seg-item 外观与换行规则");
+    assert.equal(typeof button.props.onClick, "function");
+  }
+});
+
+test("顶层导航的旧 tab bar 下划线样式已移除，只保留分段控件的间距（DEC-145）", () => {
+  const bar = cssRule(".de-settings__tabs");
+  assert.match(bar, /margin-bottom:\s*var\(--de-space-3\)/);
+  assert.doesNotMatch(bar, /border-bottom:/, "不再画整条 tab bar 下划线");
+  assert.doesNotMatch(CSS, /\.de-settings__tabs button\s*\{/, "旧的独立 tab 按钮样式已移除");
+  assert.doesNotMatch(CSS, /\.de-settings__tabs button\[aria-current="page"\]/, "旧的下划线选中态已移除");
+  assert.match(CSS, /\.de-settings__tabs \.de-tab__warn\s*\{[^}]*color:/, "统计 tab 的报警图标仍是可读的警示色");
 });
 
 test("CSS 统一：未选中透明、选中统一 accent、滑块 transform 过渡", () => {
