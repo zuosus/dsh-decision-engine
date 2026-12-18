@@ -581,7 +581,7 @@ test("技能：候选清单里必须有 none 这个出口", () => {
   assert.ok(Object.hasOwn(built.questions.best.criteria, "none"));
 });
 
-// ---------------------------------------------------------------- 子代理模型：档位候选（DEC-136）
+// ---------------------------------------------------------------- 子代理模型：档位候选（DEC-137）
 
 const spawnTierRoutes = () => [
   { provider: "cheap", model: "flash", tier: "tool", effort: "off" },

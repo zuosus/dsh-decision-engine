@@ -47,7 +47,7 @@ DSH 默认让派生出的 subagent 原样继承 lead 的 provider / model / 推�
 - **推理强度按目标模型公布的清单取**；它不公布就省略该字段，而不是猜一个——猜错的 id 会让子代理派生直接失败。
 - **显式选择优先级最高。** 派生调用里直接传的 `provider`/`model`，或用 `set_model` 指定的，都高于自动判断。
 
-- **复用任务档位（DEC-136，默认关闭）。** 打开 `spawnModelUseTaskTiers: true`（或在任务档位页拨开「子代理模型复用任务档位」），三档任务档位模型组也会成为子代理的候选。每个选项都带档位标签（`Critical / demanding — provider/model`、`Routine — …`、`Tool / mechanical — …`），思考强度按档固定推导而不是按预测深度：关键档取该模型公布的最高强度、常规档跟随模型默认、工具档优先 `off` / `low`。宿主 `subagent/model-selection-policy` 仍是上限——只提供已授权的路由；档位没有可用路由时，照旧使用原来的宿主候选。该开关只影响自动路径（显式 `provider`/`model` 与 `set_model` 仍然优先），且仅在 `pointSpawnModel` 为 enforce 模式时真正改路由。
+- **复用任务档位（DEC-137，默认关闭）。** 打开 `spawnModelUseTaskTiers: true`（或在任务档位页拨开「子代理模型复用任务档位」），三档任务档位模型组也会成为子代理的候选。每个选项都带档位标签（`Critical / demanding — provider/model`、`Routine — …`、`Tool / mechanical — …`），思考强度按档固定推导而不是按预测深度：关键档取该模型公布的最高强度、常规档跟随模型默认、工具档优先 `off` / `low`。宿主 `subagent/model-selection-policy` 仍是上限——只提供已授权的路由；档位没有可用路由时，照旧使用原来的宿主候选。该开关只影响自动路径（显式 `provider`/`model` 与 `set_model` 仍然优先），且仅在 `pointSpawnModel` 为 enforce 模式时真正改路由。
 
 ## 3. 任务档位：为每一类任务配一个模型组（思考强度按档固定）
 
