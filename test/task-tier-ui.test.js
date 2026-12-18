@@ -411,7 +411,7 @@ test("思考强度内联在已选模型里：没有独立的强度行，选中�
     const regularRow = fieldRow(section, "taskTierRegularModels");
     const std = findAll(regularRow, (node) => node.type === "button" && node.props["data-route"] === "mid/std")[0];
     assert.ok(std !== undefined);
-    assert.ok(textOf(std).join(" ").includes("跟随默认"), `effort=null 应显示跟随默认：${textOf(std).join(" ")}`);
+    assert.ok(textOf(std).join(" ").includes("default"), `effort=null 应显示 default：${textOf(std).join(" ")}`);
     // 内联强度不是独立控件：行里仍然只有模型名按钮，没有 select/input。
     assert.equal(findAll(criticalRow, (node) => node.type === "select" || node.type === "input").length, 0);
   } finally {
@@ -472,8 +472,8 @@ test("服务端自检：不可用路由与原因按档显示在对应行的 note
   try {
     const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
     const rowText = textOf(row).join(" ");
-    assert.ok(rowText.includes("ghost/model（provider 未注册）"), `实际：${rowText}`);
-    assert.ok(rowText.includes("strong/missing（模型不可用）"), `实际：${rowText}`);
+    assert.ok(rowText.includes("ghost/model（unregistered）"), `实际：${rowText}`);
+    assert.ok(rowText.includes("strong/missing（unavailable）"), `实际：${rowText}`);
     assert.equal(rowText.includes("思考强度"), false, "不应再出现「不提供这个思考强度」的跳过提示");
     const regularRow = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierRegularModels");
     assert.equal(textOf(regularRow).join(" ").includes("已跳过"), false, "没有无效路由的行不应显示警告");
@@ -482,7 +482,7 @@ test("服务端自检：不可用路由与原因按档显示在对应行的 note
   }
 });
 
-test("隐藏模型：标出「已在模型选择器中被隐藏」，未选的禁用，已选的仍可点取消并提示会被跳过", async () => {
+test("隐藏模型：只标 hidden，未选的禁用，已选的仍可点取消并提示会被跳过", async () => {
   const page = await render({
     status: stateWith({
       modelCatalog: {
@@ -502,7 +502,9 @@ test("隐藏模型：标出「已在模型选择器中被隐藏」，未选的�
     const pro = findAll(criticalRow, (node) => node.type === "button" && node.props["data-route"] === "strong/pro")[0];
     assert.ok(pro !== undefined);
     assert.equal(pro.props["data-hidden"], "true");
-    assert.ok(textOf(pro).join(" ").includes("已在模型选择器中被隐藏"), `已选隐藏模型应标出：${textOf(pro).join(" ")}`);
+    const proHidden = pillsOf(pro).find((node) => textOf(node).join("") === "hidden");
+    assert.ok(proHidden !== undefined, `已选隐藏模型应标出 hidden：${textOf(pro).join(" ")}`);
+    assert.ok(String(proHidden.props.title).includes("已在模型选择器中被隐藏"), `完整说明放 title：${proHidden.props.title}`);
     assert.equal(pro.props.disabled, false, "已选隐藏模型仍可点它取消");
     assert.ok(textOf(criticalRow).join(" ").includes("strong/pro"), "已选隐藏模型应给出跳过提示");
 
@@ -576,8 +578,8 @@ test("英文界面：不可用路由的整句与每个原因都翻成英文，�
     const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
     const text = textOf(row).join(" ");
     assert.ok(text.includes("These routes are currently unavailable and were skipped"), `整句应翻译：${text}`);
-    assert.ok(text.includes("Hidden in the model picker"), `hidden 原因应翻译：${text}`);
-    assert.ok(text.includes("provider is not registered"), `unknown-provider 原因应翻译：${text}`);
+    assert.ok(text.includes("(hidden)"), `hidden 原因应显示为短词：${text}`);
+    assert.ok(text.includes("(unregistered)"), `unknown-provider 原因应显示为短词：${text}`);
     assert.equal(/[\u4e00-\u9fff]/.test(text), false, `英文界面不应残留中文：${text}`);
   } finally {
     page.restore();
@@ -607,10 +609,13 @@ test("强度状态徽标：未公布强度的模型显示状态，已公布的�
     const badges = findAll(row, (node) => node.props?.["data-effort-status"] !== undefined);
     assert.equal(badges.length, 1, "只有未公布强度的模型需要状态徽标");
     assert.equal(badges[0].props["data-effort-status"], "unprobed");
-    assert.ok(textOf(badges[0]).join(" ").includes("强度未探测"), textOf(badges[0]).join(" "));
+    assert.equal(textOf(badges[0]).join(""), "unknown", "状态胶囊只写短词 unknown");
+    assert.ok(String(badges[0].props.title).includes("强度未探测"), `完整说明放 title：${badges[0].props.title}`);
     // 「跟随默认」要区分宿主有没有声明 defaultEffort
     const effortSpan = findAll(row, (node) => node.props?.["key"] === "task-tier-model-effort")[0];
-    assert.ok(textOf(effortSpan).join(" ").includes("未声明"), `应标出未声明：${textOf(effortSpan).join(" ")}`);
+    const defaultPill = pillsOf(effortSpan)[0];
+    assert.equal(textOf(defaultPill).join(""), "default", "未声明默认时胶囊只写 default");
+    assert.ok(String(defaultPill.props.title).includes("未声明"), `完整说明放 title：${defaultPill.props.title}`);
   } finally {
     page.restore();
   }
@@ -634,8 +639,9 @@ test("跟随默认：宿主声明了 defaultEffort 时显示具体档位（DEC-1
     const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierRegularModels");
     const effortSpan = findAll(row, (node) => node.props?.["key"] === "task-tier-model-effort")[0];
     const text = textOf(effortSpan).join(" ");
-    assert.ok(text.includes("medium"), `应显示宿主声明的默认档：${text}`);
+    assert.ok(text.includes("default: medium"), `应显示宿主声明的默认档：${text}`);
     assert.ok(!text.includes("未声明"), `不应说未声明：${text}`);
+    assert.ok(String(pillsOf(effortSpan)[0].props.title).includes("宿主声明 medium"), `完整说明放 title：${pillsOf(effortSpan)[0].props.title}`);
   } finally {
     page.restore();
   }
@@ -680,8 +686,8 @@ test("思考强度值渲染成胶囊标签：显式强度按档位带色，跟�
     assert.ok(defaultPill !== undefined, "跟随默认也必须是胶囊标签");
     assert.equal(defaultPill.props["data-effort"], "default");
     const defaultText = textOf(defaultPill).join(" ");
-    assert.ok(defaultText.includes("medium"), `默认胶囊要带宿主声明的档位：${defaultText}`);
-    assert.ok(defaultText.includes("跟随默认"), `默认胶囊要标出「跟随默认」：${defaultText}`);
+    assert.equal(defaultText, "default: medium", `默认胶囊要短写并带宿主声明的档位：${defaultText}`);
+    assert.ok(String(defaultPill.props.title).includes("跟随默认"), `完整说明放 title：${defaultPill.props.title}`);
     assert.ok(!defaultText.includes("未声明"), `宿主声明了 defaultEffort 时不应说未声明：${defaultText}`);
   } finally {
     page.restore();
@@ -710,7 +716,8 @@ test("跟随默认（未声明）也是胶囊，且不写死颜色（DEC-138）"
     const row = fieldRow(sectionOf(page.tree, "taskTier"), "taskTierCriticalModels");
     const pill = pillsOf(findAll(row, (node) => node.props?.["key"] === "task-tier-model-effort")[0])[0];
     assert.ok(pill !== undefined);
-    assert.ok(textOf(pill).join(" ").includes("未声明"), textOf(pill).join(" "));
+    assert.equal(textOf(pill).join(""), "default", "未声明时胶囊只写 default");
+    assert.ok(String(pill.props.title).includes("未声明"), `完整说明放 title：${pill.props.title}`);
     assert.equal(pill.props.style, undefined, "颜色一律走 CSS 语义类，不在行内写死");
   } finally {
     page.restore();
@@ -719,14 +726,14 @@ test("跟随默认（未声明）也是胶囊，且不写死颜色（DEC-138）"
 
 test("强度状态徽标是带语义色的胶囊：状态不同、色调不同（DEC-138）", async () => {
   const cases = [
-    ["pending", "info"],
-    ["unverified", "warn"],
-    ["none", "danger"],
-    ["unprobed", "neutral"],
-    ["stale", "warn"],
-    ["inapplicable", "neutral"],
+    ["pending", "info", "pending"],
+    ["unverified", "warn", "unverified"],
+    ["none", "danger", "unavailable"],
+    ["unprobed", "neutral", "unknown"],
+    ["stale", "warn", "stale"],
+    ["inapplicable", "neutral", "default-only"],
   ];
-  for (const [effortStatus, tone] of cases) {
+  for (const [effortStatus, tone, label] of cases) {
     const page = await render({
       status: stateWith({
         taskTierCriticalModels: ["quiet/model"],
@@ -743,6 +750,9 @@ test("强度状态徽标是带语义色的胶囊：状态不同、色调不同�
       assert.ok(classes.includes("de-pill"), `${effortStatus} 状态徽标应是胶囊：${badge.props.className}`);
       assert.equal(badge.props["data-tone"], tone, `${effortStatus} 应有自己的色调`);
       assert.equal(badge.props.style, undefined, `${effortStatus} 不应回落到行内颜色`);
+      assert.equal(textOf(badge).join(""), label, `${effortStatus} 的胶囊只写短词 ${label}`);
+      assert.ok(String(badge.props.title ?? "").length > 0, `${effortStatus} 的完整说明放 title`);
+      assert.notEqual(badge.props.title, label, `${effortStatus} 的 title 是完整说明而不是短词`);
     } finally {
       page.restore();
     }
@@ -766,16 +776,19 @@ test("隐藏 / 冷却 / 可写入声明层三类标记统一是胶囊（DEC-138�
   try {
     const rows = findAll(sectionOf(page.tree, "taskTier"), (node) => node.type === "button" && node.props["data-route"] !== undefined);
     const hidden = rows.find((node) => node.props["data-route"] === "hidden/model");
-    const hiddenPill = pillsOf(hidden).find((node) => textOf(node).join(" ").includes("已在模型选择器中被隐藏"));
-    assert.ok(hiddenPill !== undefined, "隐藏标记应是胶囊");
+    const hiddenPill = pillsOf(hidden).find((node) => textOf(node).join("") === "hidden");
+    assert.ok(hiddenPill !== undefined, "隐藏标记应是短词胶囊 hidden");
     assert.equal(hiddenPill.props["data-tone"], "neutral");
-    const declarable = pillsOf(hidden).find((node) => textOf(node).join(" ").includes("可写入声明层"));
-    assert.ok(declarable !== undefined, "可写入声明层应是胶囊");
+    assert.ok(String(hiddenPill.props.title).includes("已在模型选择器中被隐藏"), `完整说明放 title：${hiddenPill.props.title}`);
+    const declarable = pillsOf(hidden).find((node) => textOf(node).join("") === "declarable");
+    assert.ok(declarable !== undefined, "可写入声明层应是短词胶囊 declarable");
     assert.equal(declarable.props["data-tone"], "info");
+    assert.ok(String(declarable.props.title).includes("可写入声明层"), `完整说明放 title：${declarable.props.title}`);
     const fast = rows.find((node) => node.props["data-route"] === "mid/fast");
-    const cooling = pillsOf(fast).find((node) => textOf(node).join(" ").includes("额度耗尽"));
-    assert.ok(cooling !== undefined, "冷却标记应是胶囊");
+    const cooling = pillsOf(fast).find((node) => textOf(node).join("") === "cooling");
+    assert.ok(cooling !== undefined, "冷却标记应是短词胶囊 cooling");
     assert.equal(cooling.props["data-tone"], "warn");
+    assert.ok(String(cooling.props.title).includes("额度耗尽"), `完整说明放 title：${cooling.props.title}`);
   } finally {
     page.restore();
   }
@@ -813,7 +826,8 @@ test("不可用路由逐条渲染成胶囊，整句说明保留（DEC-138）", a
     const skipPills = pillsOf(row).filter((node) => String(node.props.className).includes("de-pill--danger") && node.props["data-skip-route"] !== undefined);
     assert.equal(skipPills.length, 2, "两条不可用路由各一个胶囊");
     assert.ok(textOf(skipPills[0]).join(" ").includes("sensenova-pool/glm-5.3"));
-    assert.ok(textOf(skipPills[1]).join(" ").includes("provider 未注册"));
+    assert.ok(textOf(skipPills[0]).join(" ").includes("（hidden）"), `hidden 原因应是短词：${textOf(skipPills[0]).join(" ")}`);
+    assert.ok(textOf(skipPills[1]).join(" ").includes("（unregistered）"), `unknown-provider 原因应是短词：${textOf(skipPills[1]).join(" ")}`);
   } finally {
     page.restore();
   }
@@ -835,8 +849,10 @@ test("冷却徽标：额度耗尽的路由在模型按钮上标出剩余时间�
     assert.ok(fast !== undefined, "冷却中的模型仍要列出来（用户得看见它为什么没生效）");
     assert.equal(fast.props["data-cooling"], "true");
     const fastText = textOf(fast).join(" ");
-    assert.ok(fastText.includes("额度耗尽"), `应标出额度耗尽：${fastText}`);
-    assert.ok(fastText.includes("3 小时"), `应标出剩余时间：${fastText}`);
+    const coolingPill = pillsOf(fast).find((node) => textOf(node).join("") === "cooling");
+    assert.ok(coolingPill !== undefined, `冷却徽标只写短词 cooling：${fastText}`);
+    assert.ok(String(coolingPill.props.title).includes("额度耗尽"), `完整说明放 title：${coolingPill.props.title}`);
+    assert.ok(String(coolingPill.props.title).includes("3 小时"), `剩余时间放 title：${coolingPill.props.title}`);
     assert.equal(fast.props.disabled, true, "冷却且未选中的模型不可新选");
     // 未冷却的模型不受影响。
     const pro = buttons.find((node) => node.props["data-route"] === "strong/pro");
@@ -921,8 +937,10 @@ test("英文界面：冷却徽标与区块零中文（DEC-127 的教训）", asy
     const row = fieldRow(section, "taskTierCriticalModels");
     const fast = findAll(row, (node) => node.type === "button" && node.props["data-route"] === "mid/fast")[0];
     const fastText = textOf(fast).join(" ");
-    assert.ok(fastText.includes("Out of credit"), `徽标应翻成英文：${fastText}`);
-    assert.ok(fastText.includes("2 h"), `剩余时间应翻成英文：${fastText}`);
+    const coolingPill = pillsOf(fast).find((node) => textOf(node).join("") === "cooling");
+    assert.ok(coolingPill !== undefined, `冷却徽标只写短词 cooling：${fastText}`);
+    assert.ok(String(coolingPill.props.title).includes("Out of credit"), `title 应翻成英文：${coolingPill.props.title}`);
+    assert.ok(String(coolingPill.props.title).includes("2 h"), `剩余时间应翻成英文：${coolingPill.props.title}`);
     const block = findAll(section, (node) => node.props?.["data-cooldown-block"] === "true")[0];
     const blockText = textOf(block).join(" ");
     assert.equal(/[\u4e00-\u9fff]/.test(blockText), false, `冷却区块不应残留中文：${blockText}`);

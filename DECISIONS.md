@@ -2,6 +2,29 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-139 任务档位的胶囊标签改用短词，完整说明移到 title（2026-12-18）
+
+**背景**：DEC-138 把思考强度与状态改成胶囊后，用户反馈内容仍太长：「Effort levels not probed」要改成 `unknown`，「Hidden in the model picker」只要一个 `hidden`，等等；否则一排长胶囊反而比纯文本更吵。
+
+**决定**：
+
+1. **胶囊正文一律只写一个短词**（中英文相同，沿用 `max` / `low` / `off` 这类机器词的写法）；完整说明放 `title` 悬停提示，提示文案沿用既有词典条目，英文界面照常翻译。
+2. **强度状态**：published → `published`，pending → `pending`，unverified → `unverified`，none → `unavailable`，unprobed → `unknown`，stale → `stale`，inapplicable → `default-only`。新增 `EFFORT_STATUS_DETAILS`（43 号分片）放完整说明；`EFFORT_STATUS_LABELS` 改为短词表。
+3. **思考强度**：显式档位只写 id 本身（`max` / `low` / `off`…，不再带 `effort:` 前缀）；跟随默认写 `default`，宿主声明了 `defaultEffort` 时写 `default: <id>`（如 `default: medium`），原句「跟随默认（宿主声明 {effort}）/（未声明）」放 title。`effortPill(h, effort, text, title)` 新增 `title` 参数。
+4. **其它标记**：隐藏 → `hidden`，可写入声明层 → `declarable`，额度耗尽冷却 → `cooling`（完整文案「额度耗尽 · 约 N 后恢复」放 title；`COOLDOWN_BADGE_TEXT` 改为 `"cooling"`）。
+5. **不可用路由原因短词**：no-llm → `no-catalog`，unknown-provider → `unregistered`，unknown-model → `unavailable`，hidden → `hidden`；胶囊正文仍是 `route（reason）`。
+6. **色调、圆角、淡底与 `.de-pill` 结构不变**（DEC-138）；40 号分片把 hidden / declarable 节点压回单行，保持 492 行（≤500）。
+
+**为什么**：胶囊的价值是让人扫一眼归类，不是把整句说明塞进小圆角框；短词让一排胶囊读起来像一组状态码，需要细节时悬停 title 仍能拿到完整文案。
+
+**验证**：
+
+- 更新 `test/task-tier-ui.test.js` 17 处断言（先红 13 条）：状态短词逐项断言 + title 是完整说明且不等于短词；强度胶囊只写 `max` / `default` / `default: medium`；hidden / declarable / cooling 短词与 title；不可用路由短词（中英文）。
+- 全量 `node --import ./test/support/offline.mjs --test test/` **1432/1432** 通过；`node scripts/build-client.mjs --check`、`node --check lib/client.js`、`verify-wiring` 通过。
+- Playwright 预览复核中/英 × 浅/深四套：模型行胶囊为 `[max]`、`[default, unknown]`、`[unverified]`、`[hidden, pending, declarable]`、`[cooling]`、`[unavailable]`、`[stale]`、`[default-only]` 等；38 个胶囊无溢出；title 属性含完整说明（如 `Effort levels not probed`、`Out of credit · recovers in about 3 h`）。
+
+**改动文件**：`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/43-config-page-effort-actions.js`、`lib/client.js`（重建）、`test/task-tier-ui.test.js`、`DECISIONS.md`。
+
 ## DEC-138 任务档位页的思考强度与状态改用彩色胶囊标签（2026-12-18）
 
 **背景**：用户反馈任务档位页的信息 UI 里，思考强度（`max` / `low` / 跟随默认…）与强度状态（未探测、已接受未验证、无可用强度、过期、只能跟随默认）都混在模型名旁边当纯文本，有色也只是有色文字、没有胶囊边界，扫一眼分不出哪段是值、哪段是状态。用户要求改成彩色胶囊标签（colored capsulated / pilled tags）。
