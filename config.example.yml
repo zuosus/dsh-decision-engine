@@ -434,7 +434,15 @@ taskTierToolModels: []
 # 热路径。只在每轮第一步且带新用户输入时判断（分派只在这一刻可能改变）。
 # 生效时注入一条提示，不替模型决定——工具选择仍归模型。
 pointDelegate: off
-# delegateConfidenceFloor: 0.5  # 三选项均分 0.33，实测需 ≥0.5 才算有倾向
+# 分派偏好（DEC-134）：用户对「自己接着做 / 开 subagent / 组 team」的倾向。
+#   inline    偏内联：置信门槛与并行门槛各抬高 0.15，更难判出分派
+#   default   不偏置：完全按决策模型自己的判断（默认）
+#   delegate  偏分派：两道门槛各降低 0.15，更容易判出分派
+#
+# 这是**偏好**不是指令：模型答案一个字都不改，只平移判定门槛；
+# 「下一步必须先自己看」（blocking）始终是硬否决，偏好动不了它。
+# delegatePreference: default
+# delegateConfidenceFloor: 0.5  # 三选项均分 0.33，实测需 ≥0.5 才算有倾向（偏好在此基础上平移）
 # delegateBlockingFloor: 0.6    # 被本地事实阻塞时继续内联
 # delegateParallelFloor: 0.5    # 组队还需真并行才有意义
 

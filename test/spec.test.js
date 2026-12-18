@@ -306,6 +306,124 @@ test("分派：非法 scope 视为形状不合格", () => {
   );
 });
 
+
+// ---------------------------------------------------------------- 分派偏好（DEC-134）
+//
+// 用户偏好是**软偏置**，但必须真的改变结果：同一份答案在三种偏好下要能判出
+// 不同的处置。这里钉住四件事：
+//   1. 偏好按「平移置信门槛」实现，模型答案本身一个字都不改；
+//   2. 方向单调——偏内联只会更难分派，偏分派只会更易分派；
+//   3. blocking 是硬否决，偏好动不了它（「下一步必须自己先看」不是偏好问题）；
+//   4. 平移后的门槛夹在 [0,1] 内，且未知取值按默认档处理。
+
+/** 一份偏内联 / 偏分派都要能看出差别的答案。 */
+const delegateAnswers = (scope, confidence, parallel = 0.1, blocking = 0.1) =>
+  POINT_SPECS.delegate.parse({
+    scope: choice(scope, confidence),
+    parallel: noul(parallel),
+    blocking: noul(blocking),
+  });
+
+test("分派偏好：默认档与缺省配置完全一致（0.62 够分派）", () => {
+  const parsed = delegateAnswers("subagent", 0.62);
+  assert.equal(POINT_SPECS.delegate.decide(parsed, CFG).target, "subagent");
+  assert.equal(
+    POINT_SPECS.delegate.decide(parsed, { ...CFG, delegatePreference: "default" }).target,
+    "subagent",
+  );
+});
+
+test("分派偏好：偏内联时同一份答案改为自己接着做", () => {
+  // 0.62 在默认档下足以分派；偏内联抬高门槛后就不再够。
+  const parsed = delegateAnswers("subagent", 0.62);
+  const action = POINT_SPECS.delegate.decide(parsed, { ...CFG, delegatePreference: "inline" });
+  assert.equal(action.kind, "inline");
+});
+
+test("分派偏好：偏分派时同一份答案改为建议开子代理", () => {
+  // 0.45 在默认档下低于门槛（→ 内联）；偏分派降低门槛后就够了。
+  const parsed = delegateAnswers("subagent", 0.45);
+  assert.equal(POINT_SPECS.delegate.decide(parsed, CFG).kind, "inline");
+  const action = POINT_SPECS.delegate.decide(parsed, { ...CFG, delegatePreference: "delegate" });
+  assert.equal(action.kind, "advise");
+  assert.equal(action.target, "subagent");
+});
+
+test("分派偏好：偏分派让组队更容易过并行闸", () => {
+  // scope=team 还要 parallel ≥ 门槛；偏分派把这两道闸一起放松。
+  const parsed = delegateAnswers("team", 0.52, 0.42);
+  assert.equal(POINT_SPECS.delegate.decide(parsed, CFG).kind, "inline");
+  const action = POINT_SPECS.delegate.decide(parsed, { ...CFG, delegatePreference: "delegate" });
+  assert.equal(action.kind, "advise");
+  assert.equal(action.target, "team");
+});
+
+test("分派偏好：偏内联让组队更容易被并行闸拦下", () => {
+  // 反向单调：同一份 team 答案在偏内联时更容易退回内联。
+  const parsed = delegateAnswers("team", 0.72, 0.60);
+  assert.equal(POINT_SPECS.delegate.decide(parsed, CFG).target, "team");
+  const action = POINT_SPECS.delegate.decide(parsed, { ...CFG, delegatePreference: "inline" });
+  assert.equal(action.kind, "inline");
+});
+
+test("分派偏好：软偏置绕不过 blocking 硬否决", () => {
+  // blocking 是「下一步必须自己先看」的事实否决，不是置信度问题。
+  const parsed = delegateAnswers("subagent", 0.95, 0.1, 0.95);
+  assert.equal(
+    POINT_SPECS.delegate.decide(parsed, { ...CFG, delegatePreference: "delegate" }).kind,
+    "inline",
+  );
+});
+
+test("分派偏好：未知取值按默认档处理，不崩也不静默反转", () => {
+  const parsed = delegateAnswers("subagent", 0.62);
+  for (const bogus of ["bogus", "", null, 42, undefined]) {
+    const action = POINT_SPECS.delegate.decide(parsed, { ...CFG, delegatePreference: bogus });
+    assert.equal(action.target, "subagent", `delegatePreference=${String(bogus)} 应等同默认档`);
+  }
+});
+
+test("分派偏好：平移后的门槛仍夹在 [0,1] 内", () => {
+  // 门槛本身配到极值时，偏好再叠上去也不能越界（越界会让比较永远成立或永远不成立）。
+  const top = { ...CFG, delegateConfidenceFloor: 1, delegateParallelFloor: 1 };
+  const strong = delegateAnswers("team", 0.99, 0.99);
+  const inlinePref = POINT_SPECS.delegate.decide(strong, { ...top, delegatePreference: "inline" });
+  assert.equal(inlinePref.kind, "inline");
+  const zero = { ...CFG, delegateConfidenceFloor: 0, delegateParallelFloor: 0 };
+  const weak = delegateAnswers("subagent", 0.01);
+  const action = POINT_SPECS.delegate.decide(weak, { ...zero, delegatePreference: "delegate" });
+  assert.equal(typeof action.kind, "string");
+  assert.ok(action.reason.startsWith("decision-engine-"), "reason 必须带来源前缀");
+});
+
+// 「偏分派」也不能退化成「总是分派」：基准门槛先取 max(配置值, 0.5)，再减 0.15，
+// 所以有效门槛的下界是 0.35——仍高于三选项均分 1/3。这条不变量必须在，否则
+// 用户把门槛配成 0 又选偏分派时，任何微弱的信号都会被判成分派。
+test("分派偏好：偏分派的有效门槛下界仍高于均分 1/3", () => {
+  const zero = { ...CFG, delegateConfidenceFloor: 0 };
+  // 0.34 高于均分 0.333，但低于下界 0.35 → 仍然内联。
+  const weak = delegateAnswers("subagent", 0.34);
+  assert.equal(
+    POINT_SPECS.delegate.decide(weak, { ...zero, delegatePreference: "delegate" }).kind,
+    "inline",
+    "偏分派不得把有效门槛压到 0.35 以下",
+  );
+  // 0.35 恰好达线 → 分派。
+  const atFloor = delegateAnswers("subagent", 0.35);
+  assert.equal(
+    POINT_SPECS.delegate.decide(atFloor, { ...zero, delegatePreference: "delegate" }).kind,
+    "advise",
+  );
+});
+
+test("分派偏好：非默认档把 pref 写进 reason，便于事后解释", () => {
+  const parsed = delegateAnswers("subagent", 0.45);
+  const action = POINT_SPECS.delegate.decide(parsed, { ...CFG, delegatePreference: "delegate" });
+  assert.match(action.reason, /pref=delegate/);
+  // 默认档不加这个字段：既有日志与测试的 reason 文本保持不变。
+  const plain = POINT_SPECS.delegate.decide(delegateAnswers("subagent", 0.62), CFG);
+  assert.doesNotMatch(plain.reason, /pref=/);
+});
 // ---------------------------------------------------------------- 上下文压缩
 
 test("压缩：结论已落地时只裁剪不摘要", () => {

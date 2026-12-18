@@ -3712,9 +3712,13 @@ test("决策模型参与点：三态按钮有 aria-pressed，当前模式由 CSS
     if (Array.isArray(node)) return node.forEach(walk);
     // DEC-110 起人工审核比例也用 de-cfg__seg--block：它是四档，不是三态按钮，
     // 用 aria-label 把它排除；否则这里会数成 3 组。
+    // DEC-134 起「分派偏好」也用同一个分段控件（三档偏好，不是 off/observe/
+    // enforce 三态）：它带 data-field="delegatePreference"，同样排除，否则
+    // 这里会把它误当成第三个决策点的三态按钮去数按钮文案。
     if (node.type === "div"
       && (node.props?.className ?? "").split(/\s+/).includes("de-cfg__seg")
-      && node.props?.["aria-label"] !== "人工审核比例") {
+      && node.props?.["aria-label"] !== "人工审核比例"
+      && node.props?.["data-field"] !== "delegatePreference") {
       groups.push(node);
     }
     (node.children ?? []).forEach(walk);

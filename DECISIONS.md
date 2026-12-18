@@ -1,6 +1,76 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-134 子任务分派加「分派偏好」：软偏置，但真的改变结果（2026-12-18）
+
+**背景**：用户要求给「守卫行为」加一项 **subagent delegation 偏好**，三档可选
+（自己接着做 / 默认 / 多子代理），并且**偏好要真的造成差别**——不是存下来就算
+数。原话：「a soft bias, but should make the result really biased, make a
+difference actually.」用户同时指出两点：裁决词的中文名（`自己接着做` /
+`inline`）已经存在，不要另造一套；这个「偏好 → 置信度」的机制日后可以推广到
+其他决策点，但那是 TODO。
+
+**决定**：
+
+1. **新配置项 `delegatePreference`，取值 `inline` / `default` / `delegate`。**
+   与决策点自己的 scope 选项同名不是巧合：用户选「偏内联」时最想要的就是
+   `inline` 分支，选「偏分派」时就是 `subagent` / `team` 分支。同名让配置、
+   日志、界面三处说的是同一句话。
+2. **偏置实现为「平移门槛」，不是「给 confidence 加减分」。** `inline` 把置信
+   门槛与并行门槛各抬高 0.15，`delegate` 各降低 0.15，`default` 不动。两条理由：
+   - 给概率本身加减分会让日志里的 `conf=0.62` 与模型真实输出对不上，事后无法
+     复现判断；门槛是「多确定才算数」，本来就是用户能表态的量。
+   - 平移门槛对**所有**判据一致生效。只给 confidence 加分的话，`team` 分支还会
+     卡在并行闸前面——偏好只成功一半。
+3. **`blocking` 是硬否决，偏好动不了它。** 「下一步必须自己先看」是事实约束，
+   不是倾向问题。测试里专门钉了这一条（`blocking=0.95` 时偏分派仍判 inline）。
+4. **平移量取 0.15。** 实测同一任务在不同提示下 `confidence` 常见跨度为 0.1~0.2，
+   0.15 足以把边缘案例翻面，又不会把「模型其实没倾向」（三选项均分 ≈0.33）也
+   硬拗成分派。门槛平移后夹进 [0,1]：用户可能把门槛本身配到 0 或 1，加减后出界
+   会让比较恒真/恒假，等于偏好变成强制。
+5. **未知取值一律按 `default`**，并在**保存前**拒绝非法值（400）。前者防手改坏
+   配置，后者防「面板能选、显示已保存、值从来没落盘」这类静默失效——本仓库最
+   常见的一类缺陷。为此 `delegatePreference` 也进了 PUT 白名单、草稿派生、
+   `patchDiffersFromServer()` 的比较表三处；漏任何一处都是「改了控件却一个 PUT
+   都不发」。
+6. **界面放在「守卫行为」组，用分段按钮**（不是下拉）：三档是一条单调的轴
+   （更内联 → 不偏置 → 更分派），下拉会把「往右更爱分派」这层语义压掉。控件带
+   `data-field="delegatePreference"`，与「决策点三态按钮」区分——样式同款、语义
+   不同（`client-ui.test.js` 里靠这个标记把它排除出三态按钮的计数）。
+7. **页脚写出当前有效门槛**（基准 + 平移量 → 结果），让「偏置真的生效了」可见，
+   而不是只给一个档位名让用户猜后果。
+8. **推广到其他决策点列为 TODO**（用户明确说「could be TODOs if too much
+   effort」）。本次只做分派一个点：机制（偏好 → 门槛平移表 → 夹取 → reason 带
+   `pref=`）已经是通用的，但每个点的门槛语义不同（例如压缩的 distilled /
+   verbatim 是**反向**的两道闸），不能照抄一个 0.15 就完事。
+
+**为什么**：
+
+- **为什么不做成「强制」**：用户要的是 preference。强制会让模型正确判出「这事
+  必须自己做」时仍被推翻，而分派错的代价（新开一整个上下文 + 后续合并）比多问
+  一次大。
+- **为什么 `default` 是默认值**：升级不能改变既有行为。存量用户的
+  `pointDelegate` 行为必须逐字不变，测试里也钉了「默认档与缺省配置完全一致」。
+- **为什么 reason 里带 `pref=`**：非默认档会改变裁决，事后看日志必须能解释
+  「为什么同一份 conf 这次判了分派」。默认档**不加**这个字段，既有日志与测试的
+  reason 文本保持不变。
+
+**验证**：
+
+- `test/spec.test.js` 新增 8 条（默认档不变、偏内联翻面、偏分派翻面、组队并行闸
+  双向、blocking 硬否决、未知值退默认、门槛夹取、reason 带 pref）。
+- 新增 `test/delegate-preference-ui.test.js`（4 条）：控件在守卫行为里、三档齐全、
+  `aria-pressed` 标当前档、点选真的发出带 `delegatePreference` 的 PUT、页脚显示
+  有效门槛、服务端未下发档位表时退回三档默认。
+- 全量 `node --test test/` **1397/1397** 通过；`build-client --check` 同步；
+  `verify-wiring` 通过。
+
+**改动文件**：`lib/points/spec.js`、`lib/config-schema.js`、`lib/index.js`、
+`lib/client-src/15-config-values-and-url.js`、`lib/client-src/16-config-patch-and-format.js`、
+`lib/client-src/30-config-sections-meta.js`、`lib/client-src/36-config-page-guard-items.js`、
+`lib/client-src/04-i18n-misc-dictionary.js`、`lib/client-src/06-i18n-template-dictionary.js`、
+`lib/client.js`（构建产物）、`config.example.yml`、`test/spec.test.js`、
+`test/client-ui.test.js`、`test/delegate-preference-ui.test.js`（新增）、`DECISIONS.md`。
 ## DEC-133 发布 3.0.0：两条破坏性变更 + 宿主要求提到 DSH 0.3（2026-12-16）
 
 **背景**：自 2.4.3（2026-12-10）以来累积了 22 个提交，主体是任务档位（DEC-119 ~ DEC-130）与测试禁网护栏（DEC-132）。用户要求更新两份 README 后发布 **3.0.0**（而不是 2.5.0），即按语义化版本承认这里面有破坏性变更。
