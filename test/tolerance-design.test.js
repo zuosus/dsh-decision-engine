@@ -150,9 +150,11 @@ test("CSS 用宿主语义令牌画分段控件：令牌在控件自身、标签�
   // 段标签不换行，否则中文档位会竖着叠成一列。
   assert.match(CSS, /\.de-cfg__seg--block \.de-cfg__seg-item[^{}]*\{[^}]*white-space:\s*nowrap/,
     "档位标签不换行");
-  // 选中态仍是 --de-accent 反色。
+  // 选中态文字仍是宿主 contrast 变量；DEC-142 起统一高亮由滑块用 --de-accent 承担。
   const activeMatch = /^\.de-cfg__seg-item\[aria-pressed="true"\]\s*\{([\s\S]*?)\}/m.exec(CSS);
   assert.ok(activeMatch, "CSS 缺少选中态规则");
-  assert.match(activeMatch[1], /var\(--de-accent\)/, "选中态用 --de-accent");
   assert.match(activeMatch[1], /var\(--dsw-alias-state-business-contrast/, "选中态文字用宿主 contrast 变量");
+  const thumbMatch = /^\.de-cfg__seg-thumb\s*\{([\s\S]*?)\}/m.exec(CSS);
+  assert.ok(thumbMatch, "CSS 缺少高亮滑块规则");
+  assert.match(thumbMatch[1], /var\(--de-accent\)/, "滑块用 --de-accent 统一高亮");
 });

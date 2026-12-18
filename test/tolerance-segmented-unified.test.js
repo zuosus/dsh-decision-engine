@@ -158,24 +158,28 @@ test("分段控件 CSS 在 .de-settings 内外都生效：外框在容器、段�
   // 外框与内衬在基础 .de-cfg__seg 上；不再限定 .de-settings，决策历史页
   // （不在该外壳里）也要拿到同一套外形。
   const seg = rule(".de-cfg__seg");
-  assert.match(seg, /display:\s*inline-flex/, "容器横排各段");
+  assert.match(seg, /display:\s*inline-grid/, "容器用等宽 grid 横排各段（DEC-142）");
+  assert.match(seg, /grid-auto-columns:\s*1fr/, "各段等宽，匹配滑块按索引移动的轨道");
   assert.match(seg, /gap:\s*2px/, "段间用 2px 内衬缝隙，而不是分隔线");
   assert.match(seg, /padding:\s*2px/, "容器承担 2px 内衬");
   assert.match(seg, /border:\s*1px\s+solid\s+var\(--de-border\)/, "容器承担唯一外框");
   assert.match(seg, /border-radius/, "容器承担圆角");
   // 块级修饰：占满整行、等宽。
   const block = rule(".de-cfg__seg--block");
-  assert.match(block, /display:\s*flex/, "块级容器横排四档");
+  assert.match(block, /display:\s*grid/, "块级容器横排四档");
   assert.match(block, /width:\s*100%/, "容器占满正文列");
-  // 段：等宽（块级修饰）与透明外框（基础规则），两者合起来才是完整外形。
+  // 段：透明外框（基础规则），块级只补尺寸。
   const item = rule(".de-cfg__seg--block .de-cfg__seg-item");
-  assert.match(item, /flex:\s*1\s+1\s+0/, "四档等宽");
   assert.match(item, /white-space:\s*nowrap/, "标签不换行");
   const baseItem = rule(".de-cfg__seg-item");
   assert.match(baseItem, /border:\s*1px\s+solid\s+transparent/, "段自身不画可见外框");
-  // 选中态仍是 --de-accent 反色。
+  assert.match(baseItem, /background:\s*transparent/, "未选中段没有背景色");
+  // DEC-142 起高亮统一由单个滑块承担：选中段自身透明、文字反色。
+  const thumb = rule(".de-cfg__seg-thumb");
+  assert.match(thumb, /background:\s*var\(--de-accent\)/, "滑块用 --de-accent 统一高亮");
+  assert.match(thumb, /transition:\s*transform/, "切换选中项时滑块移动有动画");
   const active = rule('.de-cfg__seg-item[aria-pressed="true"]');
-  assert.match(active, /background:\s*var\(--de-accent\)/, "选中段用 --de-accent 反色");
+  assert.match(active, /var\(--dsw-alias-state-business-contrast/, "选中段文字用宿主对比色");
 });
 
 test("决策历史页能拿到分段控件所需的语义令牌", () => {

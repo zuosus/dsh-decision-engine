@@ -305,15 +305,17 @@ test("密钥保存位置两档合并为一块分段控件（DEC-107）", async (
     "旧的 de-cfg__storage-grid 不该再出现");
 });
 
-test("分段控件的外框只画一次，两档等宽并排（DEC-107）", () => {
+test("分段控件等宽并排，外框只画一次（DEC-107 / DEC-142）", () => {
   // 外形就是语义：两档是同一条选择轴的相邻取值，应读成「一个控件、两个刻度」。
-  // 外框与圆角只在容器上；段自身不画框（与 DEC-095 的人工审核比例控件同一套）。
-  assert.match(css, /\.de-cfg__seg--block\b[^{}]*\{[^{}]*display\s*:\s*flex\b/,
-    "两档分段控件要横排（flex），而不是各占一格的 grid");
+  // DEC-142：统一改成等宽 grid，滑块才能按索引等比移动；块级修饰占满正文列。
+  assert.match(css, /\.de-cfg__seg\b[^{}]*\{[^{}]*display\s*:\s*inline-grid\b/,
+    "分段控件用等宽 grid 排列，各段共用同一条滑块轨道");
+  assert.match(css, /\.de-cfg__seg\b[^{}]*\{[^{}]*grid-auto-columns\s*:\s*1fr/,
+    "各段等宽，选中滑块才能按 --de-seg-index 精确落位");
+  assert.match(css, /\.de-cfg__seg--block\b[^{}]*\{[^{}]*display\s*:\s*grid\b/,
+    "块级分段控件横排占满正文列");
   assert.match(css, /\.de-cfg__seg--block\b[^{}]*\{[^{}]*width\s*:\s*100%/,
-    "两档分段控件要占满正文列的宽度");
-  assert.match(css, /\.de-cfg__seg--block\s+\.de-cfg__seg-item\b[^{}]*\{[^{}]*flex\s*:\s*1\s+1\s+0/,
-    "两档要等宽平分容器");
+    "块级分段控件要占满正文列的宽度");
   assert.doesNotMatch(css, /de-cfg__storage-grid/,
     "旧的两档 grid 类与规则要一并删除，不留死样式");
 });
@@ -323,14 +325,16 @@ test("决策模型参与点三态按钮有 CSS 框线与选中态（DEC-085 / DE
   // 覆盖了三态按钮的内联选中色，按钮本身又没有真正的边框——三态成了一排纯文本。
   // 现在三态按钮带 de-cfg__seg / de-cfg__seg-item 类与 aria-pressed，样式交给 CSS。
   // DEC-110 起这套规则不再限定 .de-settings（决策历史页也用同一套控件）。
-  assert.match(css, /\.de-cfg__seg\b[^{}]*\{[^{}]*display\s*:\s*inline-flex\b/,
-    "三态按钮容器要有 inline-flex 布局规则");
-  assert.match(css, /\.de-cfg__seg-item\b[^{}]*\{[^{}]*border\s*:\s*1px\s+solid\b/,
-    "三态按钮要有可见边框（不能只靠内联 border:none）");
+  assert.match(css, /\.de-cfg__seg\b[^{}]*\{[^{}]*display\s*:\s*inline-grid\b/,
+    "三态按钮容器要有 inline-grid 等宽布局规则");
+  assert.match(css, /\.de-cfg__seg-item\b[^{}]*\{[^{}]*border\s*:\s*1px\s+solid\s+transparent\b/,
+    "三态按钮外框透明，选中高亮由统一滑块承担");
   assert.match(css, /\.de-cfg__seg-item\[aria-pressed="true"\]/,
     "选中态必须由 aria-pressed=true 在 scoped CSS 里画出来");
-  assert.match(css, /\.de-cfg__seg-item\[aria-pressed="true"\]\[data-tone="enforce"\]/,
-    "生效模式要有自己的强调色（沿用原来的绿/琥珀语义）");
+  assert.doesNotMatch(css, /\.de-cfg__seg-item\[aria-pressed="true"\]\[data-tone=/,
+    "分段控件不再按模式使用不同的选中强调色");
+  assert.match(css, /\.de-cfg__seg-item\[aria-pressed="true"\]\s*\{[^}]*background\s*:\s*var\(--de-accent\)/,
+    "选中态统一走 --de-accent 高亮");
 });
 
 test("failed autosave is readable inside config root, retryable, and announced", async () => {

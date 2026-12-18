@@ -2,6 +2,33 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-143 设置页分段控件统一为透明未选中 + 统一高亮滑块（2026-12-18）
+
+**背景**：用户反馈本插件设置页里的 segmented control 有三种样式：未选中 tab title 没有背景色（块级分段与任务档位分页）、未选中带灰色背景（`.de-cfg__control button[aria-pressed]` 通用规则把 `.de-cfg__seg-item` 也铺上了边框色）、以及「守卫行为」决策点按 `data-tone` 给 enforce / observe 不同高亮色。用户要求统一为没有背景色的样式、高亮颜色统一，并给 tab 选中增加高亮移动动画。
+
+**决定**：
+
+1. **唯一渲染入口**：在 `lib/client-src/30-config-sections-meta.js`（factory 作用域内）新增 `segmentedControl({ items, block, role, ariaLabel, className, attrs, style })`。密钥保存位置、人工审核比例、分派偏好、守卫行为各决策点三态、任务档位参与方式/判定时机、以及 DEC-142 的三档模型组分页全部改走它；旧的 `S.seg` / `S.segItem` 内联样式与分段上的 `data-tone` 删除。
+2. **统一外观**：容器用 `inline-grid` + `grid-auto-columns: 1fr`（块级 `display:grid; width:100%`），保留 2px 内衬与 2px 段缝；未选中段与 hover 都透明，只变文字色；选中高亮一律 `--de-accent`，不再有 enforce 绿 / observe 琥珀的分段规则。通用 `.de-settings .de-cfg__control button[aria-pressed]` 规则加 `:not(.de-cfg__seg-item)`，不再给分段铺灰底。
+3. **滑动高亮**：容器只带 `data-seg-sliding="true"`、`data-seg-count` 与 `--de-seg-index` / `--de-seg-count`，内部只渲染一个 `<span class="de-cfg__seg-thumb" aria-hidden="true">`。滑块宽度与位移用 CSS `calc()` 按段数/索引等比计算，`transform` 走 220ms cubic-bezier 过渡；切换选中项时 React 只改索引，不测量 DOM、不用 ref，窗口缩放或标签变化都不会错位。`prefers-reduced-motion: reduce` 下关闭过渡；无滑块的分段仍回退到选中段 `--de-accent` 底色。
+4. **保留 DEC-142 语义**：`taskTierSegmentedControl` 改为委托共享 helper（由 40 号显式传入 `segmentedControl`），仍保留 `data-tier-segmented`、每段 `id` / `data-tier-tab` / `aria-controls` / 内部文字 span 的 `aria-labelledby`；切换只改本地 state，不写配置。
+5. **测试与文档**：新增 `test/segmented-control-unified.test.js` 3 条（统一 DOM 结构、索引随选中项变化且覆盖任务档位分页、CSS 统一/动效/减弱动效/通用规则排除）；同步更新 `config-design`、`tolerance-design`、`tolerance-segmented-unified` 中钉住旧 `inline-flex`、`flex`、`data-tone` 与选中底色的断言。
+
+**为什么**：
+
+- 三种长相并非三种语义：都是同一条选择轴上的取值，只是历史规则叠出来的（通用按钮背景、守卫行为 tone、内联样式）。收成一个渲染入口和一套 CSS 后，新加分段控件自动获得一致外观与动画，不必记得覆盖哪条 `!important`。
+- 滑块用 CSS 变量 + transform 而不是 JS 量 `offsetLeft`：标签、字体、容器宽度都会随语言/主题/窗口变化，纯 CSS 等比轨道无需 ResizeObserver；段等宽后索引直接映射位置，无浏览器测试也能断言 `--de-seg-index`。
+- 保留无滑块时的 accent 底色回退：避免合并顺序不同或其它分片先落地时出现「选中了却没有高亮」的中间态。
+
+**验证**：
+
+- 先红后绿：新测试 3 条在实现前全红（0 组分段控件 / 缺 CSS 规则），实现后通过；相关测试 200 条全绿。
+- 全量 `node --import ./test/support/offline.mjs --test test/` **1441/1441** 通过（含 rebase 后 DEC-142 的 5 条任务档位分页测试）；`node scripts/build-client.mjs --check`、`node --check lib/client.js`、`node scripts/verify-wiring.mjs` 通过。
+- Playwright（实际 `lib/client.config.css` + 同构 DOM）：未选中与 hover 的 `background-color` 均为 `rgba(0, 0, 0, 0)`，选中文字为宿主对比色，滑块底色等于 `--de-accent`（`rgb(37, 99, 235)`），过渡为 `transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)`；点击从第 1 段切到第 3 段时滑块 x 坐标 925.375 → 994.924（中途）→ 1009.094，与选中段 1009.125 对齐；任务档位三档分页同样 39 → 495.16 → 588.31，与目标 588.33 对齐；人工审核比例四段宽度 140.91 / 140.92px 等宽；1100px 与 390px 宽度下无横向溢出、未选中段全部透明；`reducedMotion: reduce` 下 transition-duration 为 0s；旧版无滑块分段回退到 accent 选中底色。
+
+**改动文件**：`lib/client.config.css`、`lib/client-src/10-styles-shell-and-controls.js`、`lib/client-src/15-config-values-and-url.js`、`lib/client-src/30-config-sections-meta.js`、`lib/client-src/35-config-page-connection-items.js`、`lib/client-src/36-config-page-guard-items.js`、`lib/client-src/37-config-page-record-items.js`、`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/44-task-tier-segmented.js`、`lib/client-src/README.md`、`lib/client.js`（重建）、`test/segmented-control-unified.test.js`（新增）、`test/config-design.test.js`、`test/tolerance-design.test.js`、`test/tolerance-segmented-unified.test.js`、`DECISIONS.md`。
+
+
 ## DEC-142 任务档位三档模型组收进 segmented control 分页展示（2026-12-18）
 
 **背景**：用户要求把任务档位页的三档模型组收在一个 segmented control 下，用切换 segment 的方式展示页面，不再把三个 group 平铺在一起。
