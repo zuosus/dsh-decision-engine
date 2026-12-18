@@ -116,7 +116,7 @@ test("导出面用新名字，旧类名不再存在", async () => {
 test("界面上不再显示旧品牌", () => {
   // 注册时写死的 title 会直接渲染成面板标题，locale 里的 title 兜不住它——
   // 这正是旧品牌最后残留、且用户唯一看得见的地方。
-  const source = readFileSync(join(ROOT, "lib/client-src/42-plugin-registration.js"), "utf8");
+  const source = readFileSync(join(ROOT, "lib/client-src/44-plugin-registration.js"), "utf8");
   assert.match(source, /title:\s*"Decision Engine"/, "面板标题应为 Decision Engine");
   assert.doesNotMatch(source, /StartLux/i, "注册代码里不应再出现旧品牌");
 });

@@ -1,6 +1,24 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-148 修复热替换报 loaded without registering：分片 43/44 被排到插件注册分片之后（2026-12-18）
+
+**背景**：用户报告 DSH Desktop 重启后首次正常，但修改插件后页面报
+`Some plugins could not sync on this page... dsh-decision-engine: client-modules: could not load "dsh-decision-engine": plugins/??dsh-decision-engine/client.js&rev=...: loaded without registering "dsh-decision-engine" via __ModuleLoader__.load`。
+排查确认：link 正常、Host 返回的 bundle 与本地逐字节一致、首次加载能注册；问题只在热替换第二次执行同一份 bundle 时出现。
+
+**根因**：`lib/client-src/42-plugin-registration.js` 末尾的 `return module.exports; },` 与 `});` 闭合了 factory 和 `window.__ModuleLoader__.load({...})` 调用，但 DEC-128 新增的 `43-config-page-effort-actions.js` 与 DEC-142 新增的 `44-task-tier-segmented.js` 按数字前缀排在它**后面**。纯拼接后，这两个分片落在模块全局作用域：第一次执行时它们声明了全局 `const EFFORT_STATUS_LABELS` 等；热替换第二次执行同一 URL 时浏览器在编译阶段抛出 `SyntaxError: Identifier 'EFFORT_STATUS_LABELS' has already been declared`，脚本没执行到 `__ModuleLoader__.load(...)`，于是宿主报告 `loaded without registering`。这也解释了为什么重启后首次生效、一改就坏：首次是全新页面上下文，第二次是在同一页面上下文重复执行。
+
+**修复**：
+
+1. 分片重新编号，让插件注册分片成为最后一个：`43-config-page-effort-actions.js → 42-config-page-effort-actions.js`、`44-task-tier-segmented.js → 43-task-tier-segmented.js`、`42-plugin-registration.js → 44-plugin-registration.js`；重新构建 `lib/client.js`。三个分片的声明符号经检查无重名，43/44 不引用注册分片的符号，40 号只在函数体内引用 42/43 的符号（调用发生在 apply 挂载之后，无 TDZ 问题）。
+2. 更新 `test/brand-rename.test.js` 里引用的注册分片路径；同步 `lib/client-src/README.md` 的分片顺序表与规则：插件注册分片必须是最后一个，任何新分片都排在它之前。
+3. `test/client-build.test.js` 新增两条回归测试：注册分片必须是最后一个分片；同一份 `lib/client.js` 在同一 `vm` 上下文连续执行两次必须都成功注册、第二次不抛重复声明。修复前两条均红，修复后通过。
+
+**验证**：`node scripts/build-client.mjs --check`、`node --check lib/client.js` 通过；全量离线测试 `node --import ./test/support/offline.mjs --test test/` **1432/1432** 通过；用 Chromium 对运行中的 Host 提供的 `plugins/??dsh-decision-engine/client.js&rev=cb7fde5ab4dd` 连续执行两次，两次均成功注册且无 pageerror（修复前第二次抛 `Identifier 'EFFORT_STATUS_LABELS' has already been declared`）；旧版 bundle（DEC-128 之前）在同一上下文连续执行两次也正常，确认是 DEC-128 起的回归。
+
+**改动文件**：`lib/client-src/42-config-page-effort-actions.js`（原 43，改名）、`lib/client-src/43-task-tier-segmented.js`（原 44，改名）、`lib/client-src/44-plugin-registration.js`（原 42，改名）、`lib/client.js`（重建）、`lib/client-src/README.md`、`test/client-build.test.js`、`test/brand-rename.test.js`、`DECISIONS.md`。
+
 ## DEC-147 移除 Savings（节省量）统计与展示（2026-12-18）
 
 **背景**：用户要求去掉 Savings 所有相关部分，不再统计。此前 stats 模块把观察模式的 token/耗时做成反事实节省量，统计页也有节省卡片、对比表和口径说明，牵涉服务端计算、前端渲染、i18n 与测试多处。

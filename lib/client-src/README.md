@@ -66,11 +66,11 @@ shell 的共享模块表，**加载不了本包的其它源文件**——所以�
 | 39 | 配置页：整体渲染（六个 tab 栏 / 共用的外壳） |
 | 40 | 配置页：任务档位 tab 的正文（`renderTaskTierTab`，函数在组件闭包外，只通过参数拿数据；模型组为宿主模型目录的点选列表（DEC-122），思考强度内联显示（DEC-124），隐藏模型标出且不可新选、置信门槛输入（DEC-126），turn-tool 解释走逐段模板（DEC-127），三档模型组收进 segmented control 分页展示（DEC-142）） |
 | 41 | 配置页：自定义 provider 列表编辑器的纯函数与节点构造 |
-| 42 | 插件注册（`apply` / `inject` / 导出） |
-| 43 | 配置页：任务档位页的思考强度与状态呈现——`effortPill`、`renderInvalidRoutes`、探测/回流动作与额度耗尽冷却（DEC-128/129/138）；本片在 factory 闭包外，`h` / `t` 必须显式传参 |
-| 44 | 配置页：任务档位三档元数据、判定时机文案、segmented control 与分页属性（`taskTierSegmentedControl`、`taskTierPanelProps`，DEC-142）；从 40 号拆出以守住 500 行预算 |
+| 42 | 配置页：任务档位页的思考强度与状态呈现——`effortPill`、`renderInvalidRoutes`、探测/回流动作与额度耗尽冷却（DEC-128/129/138）；在 factory 闭包内、组件函数体外，`h` / `t` 必须显式传参 |
+| 43 | 配置页：任务档位三档元数据、判定时机文案、segmented control 与分页属性（`taskTierSegmentedControl`、`taskTierPanelProps`，DEC-142）；从 40 号拆出以守住 500 行预算 |
+| 44 | 插件注册（`apply` / `inject` / 导出）。**必须是最后一个分片**：它闭合 `factory` 与 `__ModuleLoader__.load({...})`，排在它之后的分片会落到全局作用域，HMR 第二次执行时抛重复声明 |
 
-**顺序即作用域**：分片之间是纯拼接，所有代码都在 `factory` 里同一个函数作用域内。
+**顺序即作用域**：分片之间是纯拼接，除 44 号（插件注册）外，所有分片都在 `factory` 里同一个函数作用域内；44 号闭合 factory，**任何新分片都必须排在 44 号之前**，否则会落到模块全局作用域，热替换（HMR）第二次执行时会抛 `SyntaxError: Identifier ... has already been declared`，宿主随即报告 `loaded without registering`。
 `DecisionEnginePage` 从 31 号开始、到 39 号结束；从 40 号（`40-config-page-task-tier.js`）
 起的代码已经在组件闭包外面，那里**不能**引用组件内的 `view` / `draft` /
 `scheduleSave` 等局部变量，只能像 `renderCustomProviderEditor` 一样显式传参。
