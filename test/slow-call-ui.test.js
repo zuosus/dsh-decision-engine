@@ -52,7 +52,7 @@ const slowPayload = (over = {}) => ({
   ...over,
 });
 
-/** 最小统计载荷：够渲染汇总与表，且不触发「没有观察模式数据」那条告警。 */
+/** 最小统计载荷：够渲染汇总与表。 */
 function statsFixture() {
   return {
     rows: [],
@@ -63,16 +63,11 @@ function statsFixture() {
       inputTokens: 0,
       outputTokens: 0,
       durationMs: 0,
-      savedInputTokens: 0,
-      savedOutputTokens: 0,
-      savedDurationMs: 0,
-      savedRatio: 0,
     },
     series: { buckets: [] },
     range: { preset: "today", label: "当日", start: "", end: "", valid: true },
     presets: ["today", "week"],
     labels: { today: "当日", week: "本周" },
-    savings: { observeRequests: 3, totalRequests: 3, byMode: { observe: 3 }, unavailable: false },
     outcomes: { allow: 0, ask: 0, reject: 0, none: 0, decided: 0, total: 0, byPoint: [], otherVerdicts: [] },
     byPoint: [],
     byProvider: [],

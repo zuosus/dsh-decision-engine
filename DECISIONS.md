@@ -1,6 +1,22 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-147 移除 Savings（节省量）统计与展示（2026-12-18）
+
+**背景**：用户要求去掉 Savings 所有相关部分，不再统计。此前 stats 模块把观察模式的 token/耗时做成反事实节省量，统计页也有节省卡片、对比表和口径说明，牵涉服务端计算、前端渲染、i18n 与测试多处。
+
+**决定**：
+
+1. 服务端 lib/stats.js 删除 contributesSavings、节省量累加/汇总字段（saved*/observe*/savedRatio/estimatedBaselineMissing）、savings 元信息与模式分账；保留请求、token、耗时、缓存、降级、裁决、走势等原有统计口径。记录里的 mode/base* 字段保留只为兼容写入数据，不再参与任何计算。
+2. 前端 client-src 删除节省汇总卡片、提示条、节省对比小节、基线/实际条形图、口径脚注及对应 i18n 文案；删除 25-chart-render-savings.js 的 renderSavingsBullet/renderDelta（保留通用渲染保护壳）。相关 CSS 与拆分表锚点同步清理。
+3. lib/client.js 由 client-src 重建，lib/index.js、bench/REPORT.md 中指向节省量的注释/说明同步改写。
+4. 测试移除节省相关断言与夹具字段，保持非节省统计、UI、i18n 的覆盖不变。
+
+**为什么**：节省量是反事实估算，长期是统计页最容易误读的部分；用户明确不再需要此项统计，彻底移除口径与界面可避免继续维护一套没有读者的数字。
+
+**验证**：全量 node --import ./test/support/offline.mjs --test test/ 通过；node scripts/build-client.mjs --check 与 node --check lib/client.js 通过；全仓 grep 无 savings/节省 残留（文档历史条目除外）。
+
+**改动文件**：lib/stats.js、lib/client-src/*、lib/client.config.css、lib/client.js、lib/index.js、scripts/split-client-once.mjs、bench/REPORT.md、test/*.test.js、DECISIONS.md。
 
 ## DEC-146 移除配置分区正文左侧竖线与左缩进（2026-12-18）
 

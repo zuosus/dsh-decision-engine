@@ -5,9 +5,7 @@
  *
  *   1. **时间边界**：预设范围（当日/本周/本月/本年）与自定义范围必须
  *      精确到分钟，且区间是左闭右开（边界不重复计入）。
- *   2. **基线口径**：「省了多少」是相对基线算的，不是相对实际值；
- *      没有可归因的优化时节省量必须是 0，而不是某个假想的数。
- *   3. **聚合维度**：provider × model 的组合键不能撞（"ab"+"c" 与
+ *   2. **聚合维度**：provider × model 的组合键不能撞（"ab"+"c" 与
  *      "a"+"bc" 必须分开统计）。
  *
  * 另外覆盖 tokenizer 的估算精度、统计文件的异步写入与坏行容错。
@@ -42,12 +40,9 @@ const at = (y, m, d, h = 0, min = 0) => new Date(y, m - 1, d, h, min, 0, 0);
  * 每条记录都被区间过滤掉，测试却仍然「通过」（断言 0 条也算对）。
  *
  * 基线字段默认跟随实际值（`buildRecord` 的语义）：只有显式覆盖时才不同。
- * 这样「基线 ≠ 实际」的用例才写得清楚。
  *
- * **默认 mode 为 observe**：节省量只由观察模式的记录贡献（见 lib/stats.js
- * 顶部说明），而这个 helper 服务的大多是「节省量」相关的用例。默认成
- * observe 让它们读起来仍是在讲同一件事；讲「非观察模式不计入」的用例
- * 显式覆盖 `mode` 即可。
+ * **默认 mode 为 observe**：绝大多数用例都在常见观察模式下构造记录，
+ * 需要其它模式的用例显式覆盖 `mode` 即可。
  */
 const rec = (over = {}) =>
   buildRecord({
@@ -232,29 +227,7 @@ test("聚合：组合键不因 id 拼接而相撞", () => {
   assert.equal(a.inputTokens, 100);
 });
 
-test("节省量：相对基线算，而不是相对实际值", () => {
-  const range = resolveRange({ preset: "custom", start: "2026-10-20T00:00", end: "2026-10-20T23:59" });
-  const result = aggregate(
-    [
-      rec({
-        inputTokens: 100,
-        outputTokens: 20,
-        durationMs: 100,
-        baseInputTokens: 500,
-        baseOutputTokens: 100,
-        baseDurationMs: 900,
-      }),
-    ],
-    range,
-  );
-  const row = result.rows[0];
-  assert.equal(row.savedInputTokens, 400);
-  assert.equal(row.savedOutputTokens, 80);
-  assert.equal(row.savedTotalTokens, 480);
-  assert.equal(row.savedDurationMs, 800);
-  // 比例的分母是基线：基线 600 token，实际 120 → 省 480/600 = 80%。
-  assert.equal(row.savedRatio, 0.8);
-});
+
 
 test("聚合：totals 里的次数字段叫 requests，不叫 turns（回归 DEC-046 的线上 bug）", () => {
   // 匿名心跳取「当天决策数」时曾读 `result.totals.turns`——这个字段不存在，
@@ -270,84 +243,13 @@ test("聚合：totals 里的次数字段叫 requests，不叫 turns（回归 DEC
   assert.equal(Number(result.totals?.requests) || 0, 3, "心跳取值表达式应拿到 3");
 });
 
-test("节省量：没有可归因的优化时是 0，而不是负数或假想值", () => {
-  const range = resolveRange({ preset: "custom", start: "2026-10-20T00:00", end: "2026-10-20T23:59" });
-  const result = aggregate(
-    [rec({ inputTokens: 100, outputTokens: 20, durationMs: 100 })],
-    range,
-  );
-  const row = result.rows[0];
-  assert.equal(row.savedInputTokens, 0);
-  assert.equal(row.savedOutputTokens, 0);
-  assert.equal(row.savedDurationMs, 0);
-  assert.equal(row.savedRatio, 0);
-});
 
-// ------------------------------------------------ 节省量只认「观察」模式
 
-test("节省量：只统计观察模式的记录，生效模式不计入", () => {
-  // 这是本次改动最核心的一条口径。
-  //
-  // 节省量是**反事实**数字（普通 LLM vs 决策模型）。它只有在两种路径跑在
-  // 同一批工作上时才成立——而这只发生在观察模式：决策模型只记录、不改变
-  // 行为，所以同一批工作既有普通 LLM 的实际消耗，也有决策模型「本该怎么
-  // 跑」的结果。
-  //
-  // 生效模式下普通 LLM 路径根本没发生，「省了多少」只能是事后估算。把两
-  // 种模式的数字混在一张表里，读者看到的是一个漂亮的节省量，却不知道它
-  // 是实测对比还是估算模型算出来的。
-  const range = resolveRange({ preset: "custom", start: "2026-10-20T00:00", end: "2026-10-20T23:59" });
-  const result = aggregate(
-    [
-      // 观察模式：基线 500，实际 100 → 省 400。
-      rec({ mode: "observe", inputTokens: 100, baseInputTokens: 500, baseDurationMs: 900, durationMs: 100 }),
-      // 生效模式：同样有基线差 400，但它**不计入**。
-      rec({ mode: "enforce", inputTokens: 100, baseInputTokens: 500, baseDurationMs: 900, durationMs: 100 }),
-    ],
-    range,
-  );
-  assert.equal(result.totals.savedInputTokens, 400, "只算观察模式那 400");
-  assert.equal(result.totals.savedDurationMs, 800, "只算观察模式那 800");
-  // 实际消耗照常统计全部记录：模式不影响「花了多少」。
-  assert.equal(result.totals.inputTokens, 200, "实际消耗统计全部模式");
-  assert.equal(result.totals.requests, 2);
-  // 样本量必须露出来：节省量是 0 时，读者要能分辨「没省」与「没样本」。
-  assert.equal(result.totals.observeRequests, 1);
-  assert.equal(result.savings.observeRequests, 1);
-  assert.equal(result.savings.totalRequests, 2);
-  assert.equal(result.savings.byMode.observe, 1);
-  assert.equal(result.savings.byMode.enforce, 1);
-});
 
-test("节省量：没有观察模式的记录时标为不可用（而不是显示 0）", () => {
-  // 「省了 0」与「没有可比对的数据」是两件完全不同的事：
-  // 前者说明插件在观察模式下确实没省，后者说明这段时间根本没在观察
-  // 模式跑。界面上必须能区分，所以聚合层要把这件事标出来。
-  const range = resolveRange({ preset: "custom", start: "2026-10-20T00:00", end: "2026-10-20T23:59" });
-  const result = aggregate(
-    [rec({ mode: "enforce", inputTokens: 100, baseInputTokens: 500 })],
-    range,
-  );
-  assert.equal(result.totals.savedInputTokens, 0);
-  assert.equal(result.savings.unavailable, true, "应标为节省量不可用");
-  assert.equal(result.savings.observeRequests, 0);
-  assert.equal(result.savings.totalRequests, 1);
-});
 
-test("节省量：老记录（无 mode 字段）不计入，模式归为 unknown", () => {
-  // 老记录没有 mode → unknown → 不计入节省量。
-  // 无法证明它是在观察模式下产生的，就不能把它的「省下的量」当成实测。
-  const range = resolveRange({ preset: "custom", start: "2026-10-20T00:00", end: "2026-10-20T23:59" });
-  const result = aggregate(
-    [
-      { ts: "2026-10-20T10:00:00.000Z", inputTokens: 100, baseInputTokens: 500, durationMs: 100, baseDurationMs: 900 },
-    ],
-    range,
-  );
-  assert.equal(result.totals.savedInputTokens, 0, "未知模式不计入节省量");
-  assert.equal(result.savings.byMode.unknown, 1);
-  assert.equal(result.savings.unavailable, true);
-});
+
+
+
 
 test("记录：非法 mode 归一化为 unknown，而不是猜一个", () => {
   // 猜错会让「生效模式下的估算」被当成「观察模式下的实测」——那正是
@@ -359,56 +261,9 @@ test("记录：非法 mode 归一化为 unknown，而不是猜一个", () => {
   assert.equal(buildRecord({ mode: "enforce" }).mode, "enforce");
 });
 
-test("节省量：缓存命中按「替掉的那次请求」计基线", () => {
-  const range = resolveRange({ preset: "custom", start: "2026-10-20T00:00", end: "2026-10-20T23:59" });
-  const result = aggregate(
-    [
-      // 一次真实请求
-      rec({ inputTokens: 1000, outputTokens: 100, durationMs: 800 }),
-      // 一次缓存命中：没发请求，0 token 0 毫秒，但基线是那次完整请求
-      rec({
-        cached: true,
-        inputTokens: 0,
-        outputTokens: 0,
-        durationMs: 0,
-        baseInputTokens: 1000,
-        baseOutputTokens: 100,
-        baseDurationMs: 800,
-      }),
-    ],
-    range,
-  );
-  const row = result.rows[0];
-  assert.equal(row.requests, 2);
-  assert.equal(row.cached, 1);
-  assert.equal(row.inputTokens, 1000, "命中那次不计入实际消耗");
-  // 基线是**观察模式**那一部分的基线（两条记录都是 observe）。
-  assert.equal(row.observeBaseInputTokens, 2000);
-  assert.equal(row.savedInputTokens, 1000);
-  assert.equal(row.savedDurationMs, 800);
-});
 
-test("节省量：历史缓存命中缺基线时不再插补，节省为 0 且可计数", () => {
-  // 审计 P1：用查询区间内同组均值插补会造成时间泄漏与不可加（S(A∪B)≠S(A)+S(B)）。
-  // 现在只用写入时就持久化的精确基线；历史缺基线的命中不计入节省，
-  // 但 estimatedBaselineMissing 让界面能说明「有多少条无法估计」。
-  const range = resolveRange({ preset: "custom", start: "2026-10-20T00:00", end: "2026-10-20T23:59" });
-  const result = aggregate(
-    [
-      rec({ durationMs: 600, inputTokens: 500, outputTokens: 50 }),
-      rec({ durationMs: 800, inputTokens: 500, outputTokens: 50 }),
-      // 老遥测回填的命中记录：没有基线字段
-      rec({ cached: true, durationMs: 0, inputTokens: 0, outputTokens: 0, baseInputTokens: 0, baseDurationMs: 0 }),
-    ],
-    range,
-  );
-  const row = result.rows[0];
-  assert.equal(row.observeBaseDurationMs, 1400, "只累加真实请求的基线，不插补");
-  assert.equal(row.savedDurationMs, 0);
-  assert.equal(row.observeBaseInputTokens, 1000);
-  assert.equal(row.savedInputTokens, 0);
-  assert.equal(result.estimatedBaselineMissing, 1, "缺基线的历史命中应被计数");
-});
+
+
 
 test("聚合：区间外的记录被排除", () => {
   const range = resolveRange({ preset: "custom", start: "2026-10-20T00:00", end: "2026-10-21T00:00" });
@@ -435,7 +290,7 @@ test("聚合：坏记录不产生 NaN", () => {
     range,
   );
   assert.equal(result.recordCount, 2, "时间戳非法的记录应被排除");
-  assert.ok(Number.isFinite(result.totals.savedRatio));
+  assert.ok(Number.isFinite(result.totals.avgInputTokens));
   assert.ok(Number.isFinite(result.totals.avgDurationMs));
 });
 
@@ -807,10 +662,9 @@ test("平均耗时按真实请求算，不被缓存命中稀释", () => {
 
 // ------------------------------------------------ 缓存命中的映射方向（回归）
 
-test("回填：缓存命中记的是「省下的一次请求」，不是实际消耗", async () => {
-  // 这是真实踩过的坑：老遥测在缓存命中时把**上一次真实请求**的 token 数
-  // 一起记了下来（classify 直接返回缓存对象）。按字面当成实际消耗，
-  // 就会算出 base(0) - actual(473) = **-473 的负节省**。
+test("回填：缓存命中不把上一次请求的 token 记成实际消耗", async () => {
+  // 老遥测在缓存命中时把**上一次真实请求**的 token 数一起记了下来
+  // （classify 直接返回缓存对象）。按字面当成实际消耗会虚增用量。
   const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
   try {
     await writeFile(
@@ -830,36 +684,12 @@ test("回填：缓存命中记的是「省下的一次请求」，不是实际�
     assert.equal(row.cached, true);
     assert.equal(row.inputTokens, 0, "命中那次没发请求，实际消耗是 0");
     assert.equal(row.durationMs, 0, "命中那次没等网络");
-    assert.equal(row.baseInputTokens, 473, "基线 = 被替掉的那次请求");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("聚合：节省量永远不为负", () => {
-  // 混合一批：真实请求 + 回填的命中记录（有 input 基线、没有耗时基线）。
-  const range = resolveRange({ preset: "custom", start: "2026-10-20T00:00", end: "2026-10-20T23:59" });
-  const result = aggregate(
-    [
-      rec({ durationMs: 900, inputTokens: 500, outputTokens: 20 }),
-      rec({ durationMs: 1100, inputTokens: 700, outputTokens: 30 }),
-      // 回填来的命中：input 基线有、耗时基线没有
-      rec({ cached: true, durationMs: 0, inputTokens: 0, outputTokens: 0, baseInputTokens: 600, baseOutputTokens: 0, baseDurationMs: 0 }),
-    ],
-    range,
-  );
-  const t = result.totals;
-  for (const [name, value] of [
-    ["savedInputTokens", t.savedInputTokens],
-    ["savedOutputTokens", t.savedOutputTokens],
-    ["savedDurationMs", t.savedDurationMs],
-  ]) {
-    assert.ok(value >= 0, `${name} 不该为负，实际 ${value}`);
-  }
-  // 缺的耗时基线**不再**用同组均值补（审计 P1）：留 0，节省量为 0。
-  assert.equal(t.savedDurationMs, 0);
-  assert.equal(t.observeBaseDurationMs, 900 + 1100);
-});
+
 
 test("回填只做一次，且落盘后与新记录同处一个文件", async () => {
   // 落盘的意义：历史与新记录在同一个文件里，随时间范围一起被统计到。
@@ -909,117 +739,14 @@ test("回填只做一次，且落盘后与新记录同处一个文件", async ()
   }
 });
 
-test("回填后统计里的节省量不为负（老遥测的缓存命中映射）", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
-  try {
-    await writeFile(
-      join(dir, "telemetry.jsonl"),
-      [
-        JSON.stringify({
-          ts: "2026-10-27T10:00:00.000Z",
-          point: "authorize",
-          model: "m1",
-          action: "delegate",
-          latencyMs: 1000,
-          inputTokens: 2000,
-        }),
-        JSON.stringify({
-          ts: "2026-10-27T10:01:00.000Z",
-          point: "authorize",
-          model: "m1",
-          action: "delegate",
-          latencyMs: 0,
-          cached: true,
-          inputTokens: 2000,
-        }),
-      ].join("\n"),
-      "utf8",
-    );
-    const store = new StatsStore({ dir });
-    await store.backfillOnce();
-    const records = await store.read();
-    const range = resolveRange({
-      preset: "custom",
-      start: "2026-10-27T00:00",
-      end: "2026-10-27T23:59",
-    });
-    const result = aggregate(records, range);
-    assert.ok(result.totals.savedInputTokens >= 0, "节省量不该为负");
-    assert.ok(result.totals.savedDurationMs >= 0, "节省的耗时不该为负");
-    /**
-     * 这批老遥测**没有 mode 字段** → 回填成 `unknown` → 不计入节省量。
-     *
-     * 这正是期望的行为：无法证明一条历史记录是在观察模式下产生的，
-     * 就不能把它的「省下的量」当成实测展示。宁可少算，不可把不确定的
-     * 数字当成实测——那是最难自查也最难解释的一类偏差。
-     *
-     * （如果老遥测带 `mode: shadow`，它会被映射成 observe 并计入，见下一个用例。）
-     */
-    assert.equal(result.totals.savedInputTokens, 0, "未知模式的记录不计入节省量");
-    assert.equal(result.totals.observeRequests, 0, "没有观察模式的记录");
-    assert.equal(result.savings.unavailable, true, "节省量应当标为不可用");
-    // 实际消耗照常统计：模式不影响「花了多少」。
-    assert.equal(result.totals.inputTokens, 2000);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
 
-test("回填：老遥测的 shadow 映射成 observe，计入节省量", async () => {
-  // 老遥测只有 shadow（只记录）与 enforce（真正生效）两值。shadow 就是
-  // 现在的 observe——它是唯一有实测意义的观察样本，丢掉它等于把历史里
-  // 唯一可信的节省量一并抹掉。
-  const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
-  try {
-    await writeFile(
-      join(dir, "telemetry.jsonl"),
-      [
-        JSON.stringify({
-          ts: "2026-10-27T10:00:00.000Z",
-          point: "authorize",
-          model: "m1",
-          mode: "shadow",
-          action: "delegate",
-          latencyMs: 1000,
-          inputTokens: 2000,
-        }),
-        JSON.stringify({
-          ts: "2026-10-27T10:01:00.000Z",
-          point: "authorize",
-          model: "m1",
-          mode: "shadow",
-          action: "delegate",
-          latencyMs: 0,
-          cached: true,
-          inputTokens: 2000,
-        }),
-      ].join("\n"),
-      "utf8",
-    );
-    const store = new StatsStore({ dir });
-    await store.backfillOnce();
-    const records = await store.read();
-    assert.equal(records[0].mode, "observe", "shadow 应映射成 observe");
-    const range = resolveRange({
-      preset: "custom",
-      start: "2026-10-27T00:00",
-      end: "2026-10-27T23:59",
-    });
-    const result = aggregate(records, range);
-    assert.equal(result.totals.observeRequests, 2, "两条都是观察模式");
-    assert.equal(result.totals.savedInputTokens, 2000, "命中省下了一次 2000 token 的请求");
-    assert.equal(result.savings.unavailable, false, "有观察模式的记录，节省量可用");
-    assert.equal(result.savings.byMode.observe, 2);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
+
+
 
 // ------------------------------------------- 历史记录补模式（一次性迁移）
 
 test("模式映射：老遥测的 shadow→observe、enforce→enforce、缺失→unknown", () => {
-  // 映射错了的后果：老遥测里那 205 条 shadow 是唯一有实测意义的观察
-  // 样本，映射丢错等于把历史里唯一可信的节省量一并抹掉。
+  // 映射错了会把历史记录归错模式，影响后续按模式分账。
   assert.equal(legacyModeOf("shadow"), "observe");
   assert.equal(legacyModeOf("observe"), "observe");
   assert.equal(legacyModeOf("enforce"), "enforce");
@@ -1030,8 +757,7 @@ test("模式映射：老遥测的 shadow→observe、enforce→enforce、缺失�
 
 test("迁移：给已有统计记录补上 mode（按时间戳匹配老遥测）", async () => {
   // 场景：升级前写的 stats.jsonl 没有 mode 字段。升级后若不补，这些
-  // 记录会被归为「未知模式」而全部不计入节省量——用户会看到历史节省量
-  // 凭空变成 0。
+  // 记录会被归为「未知模式」。迁移按时间戳与老遥测对上后补回正确模式。
   const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
   try {
     // 老遥测：两条 shadow、一条 enforce。
@@ -1051,8 +777,7 @@ test("迁移：给已有统计记录补上 mode（按时间戳匹配老遥测）
         JSON.stringify({ ts: "2026-10-23T06:30:46.613Z", provider: "unknown", model: "m1", point: "unknown", action: "delegate", cached: false, inputTokens: 2565, outputTokens: 0, durationMs: 640, baseInputTokens: 2565, baseOutputTokens: 0, baseDurationMs: 640, inputSource: "api", outputSource: "unknown", estimated: true }),
         JSON.stringify({ ts: "2026-10-23T06:30:47.166Z", provider: "unknown", model: "m1", point: "unknown", action: "delegate", cached: false, inputTokens: 2201, outputTokens: 0, durationMs: 471, baseInputTokens: 2201, baseOutputTokens: 0, baseDurationMs: 471, inputSource: "api", outputSource: "unknown", estimated: true }),
         JSON.stringify({ ts: "2026-10-23T06:31:00.000Z", provider: "unknown", model: "m1", point: "unknown", action: "delegate", cached: false, inputTokens: 2000, outputTokens: 0, durationMs: 500, baseInputTokens: 2000, baseOutputTokens: 0, baseDurationMs: 500, inputSource: "api", outputSource: "unknown", estimated: true }),
-        // 匹配不上的：保留未知模式，不猜。时刻在区间内，这样它会被
-        // 统计到（模式分账里的 unknown），只是不参与节省量。
+        // 匹配不上的：保留未知模式，不猜。时刻在区间内，会被统计到。
         JSON.stringify({ ts: "2026-10-23T06:32:00.000Z", provider: "unknown", model: "m1", point: "unknown", action: "delegate", cached: false, inputTokens: 999, outputTokens: 0, durationMs: 100, baseInputTokens: 999, baseOutputTokens: 0, baseDurationMs: 100, inputSource: "api", outputSource: "unknown", estimated: true }),
       ].join("\n"),
       "utf8",
@@ -1065,13 +790,9 @@ test("迁移：给已有统计记录补上 mode（按时间戳匹配老遥测）
     assert.equal(records[1].mode, "observe");
     assert.equal(records[2].mode, "enforce");
     assert.equal(records[3].mode, undefined, "匹配不上的不该被猜一个模式");
-    // 补完后的统计：两条观察记录参与节省量。
-    const range = resolveRange({ preset: "custom", start: "2026-10-23T00:00", end: "2026-10-23T23:59" });
-    const result = aggregate(records, range);
-    assert.equal(result.totals.observeRequests, 2);
-    assert.equal(result.savings.byMode.observe, 2);
-    assert.equal(result.savings.byMode.enforce, 1);
-    assert.equal(result.savings.byMode.unknown, 1);
+    // 补完后的统计：两条记录的 mode 已被补成 observe。
+    assert.equal(records[0].mode, "observe");
+    assert.equal(records[1].mode, "observe");
     // 只做一次。
     assert.equal(await store.fillMissingModesOnce(), 0, "迁移只能做一次");
   } finally {

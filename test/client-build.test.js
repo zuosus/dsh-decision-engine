@@ -89,3 +89,39 @@ test("分片里的可编辑源只留占位，不存展开副本（防静默失�
   assert.doesNotMatch(cssMatch[1], /\.de-settings\s*\{/,
     "CSS 模板正文不得内置展开副本，只有 lib/client.config.css 是唯一实现");
 });
+
+
+/**
+ * 宿主的 HMR 热替换会在同一个页面里重复执行 bundle。
+ *
+ * 如果分片被排到插件注册分片（它负责闭合 `factory` 与 `__ModuleLoader__.load({...})`）
+ * 之后，这些分片就会落在模块的全局作用域里：顶层 `const` 变成全局词法声明。
+ * 第一次执行能注册成功，但热替换第二次执行同一份 bundle 时，浏览器会在编译阶段抛出
+ * `SyntaxError: Identifier '...' has already been declared`，脚本没有执行到
+ * `__ModuleLoader__.load(...)`，宿主于是报告
+ * `loaded without registering "dsh-decision-engine" via __ModuleLoader__.load`。
+ * 这里把两条约束钉住：分片必须全部在 factory 内部；同一份 bundle 在同一个上下文里
+ * 连续执行两次必须都能注册成功。
+ */
+test("分片全部位于 factory 内：插件注册分片必须是最后一个分片", () => {
+  const fragments = readFragments();
+  const last = fragments[fragments.length - 1];
+  assert.match(last.name, /plugin-registration\.js$/, `最后一个分片必须是插件注册分片，实际为 ${last.name}`);
+  for (const fragment of fragments) {
+    if (fragment === last) continue;
+    assert.equal(fragment.body.includes("return module.exports;"), false, `${fragment.name} 不应包含注册分片的收尾代码`);
+  }
+});
+
+test("同一份 bundle 在同一上下文连续执行两次都能注册（HMR 热替换不抛重复声明）", async () => {
+  const vm = await import("node:vm");
+  const source = readFileSync(CLIENT, "utf8");
+  const sandbox = vm.createContext({ console: { log() {}, warn() {}, error() {} }, globalThis: {} });
+  sandbox.window = sandbox;
+  let registrations = 0;
+  sandbox.__ModuleLoader__ = { load() { registrations += 1; } };
+  new vm.Script(source).runInContext(sandbox);
+  assert.equal(registrations, 1, "第一次执行应注册一次");
+  assert.doesNotThrow(() => new vm.Script(source).runInContext(sandbox), "HMR 第二次执行同一份 bundle 不应抛 SyntaxError");
+  assert.equal(registrations, 2, "第二次执行也应注册一次");
+});

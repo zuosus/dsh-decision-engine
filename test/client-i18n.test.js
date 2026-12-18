@@ -213,7 +213,7 @@ function stateWith(over = {}) {
   };
 }
 
-/** 统计结果（覆盖节省量、裁决、历史、写盘各区块）。 */
+/** 统计结果（覆盖裁决、历史、写盘各区块）。 */
 function statsWith(over = {}) {
   return {
     range: { preset: "today", label: "当日", start: "", end: "", valid: true, error: "" },
@@ -223,18 +223,14 @@ function statsWith(over = {}) {
       requests: 12, cached: 4, inputTokens: 24000, outputTokens: 3600, totalTokens: 27600,
       durationMs: 15000, observeRequests: 8, observeInputTokens: 16000, observeOutputTokens: 2400,
       observeDurationMs: 10000, observeBaseInputTokens: 40000, observeBaseOutputTokens: 3600,
-      observeBaseDurationMs: 22000, savedInputTokens: 16000, savedOutputTokens: 0, savedTotalTokens: 16000,
-      savedDurationMs: 7000, savedRatio: 0.5797, savedTimeRatio: 0.3181, avgDurationMs: 1250,
+      observeBaseDurationMs: 22000, avgDurationMs: 1250,
     },
     rows: [{
       provider: "systemone", model: "legacy-decision-v1.1-27b-autothink", requests: 8, cached: 4,
       inputTokens: 16000, outputTokens: 2400, durationMs: 10000, avgDurationMs: 1250,
       observeRequests: 8, observeInputTokens: 16000, observeOutputTokens: 2400, observeDurationMs: 10000,
-      savedInputTokens: 12000, savedOutputTokens: 0, savedDurationMs: 5000, savedRatio: 0.6,
     }],
     byProvider: [], byPoint: [],
-    savings: { totalRequests: 8, byMode: { observe: 8, enforce: 0, off: 0, unknown: 0 } },
-    savingsMeta: { totalRequests: 8, byMode: { observe: 8, enforce: 0, off: 0, unknown: 0 } },
     outcomes: {
       allow: 120, ask: 8, reject: 3, none: 5, decided: 131, total: 136,
       byPoint: [
@@ -455,7 +451,7 @@ test("英文：统计读取失败与空区间态不残留中文", async () => {
     slots: {
       [SLOTS.status]: stateWith(),
       [SLOTS.tab]: "stats",
-      [SLOTS.stats]: statsWith({ rows: [], totals: { requests: 0 }, savings: null, savingsMeta: null, outcomes: undefined, legacy: { included: false, count: 0 }, store: null }),
+      [SLOTS.stats]: statsWith({ rows: [], totals: { requests: 0 }, outcomes: undefined, legacy: { included: false, count: 0 }, store: null }),
       [SLOTS.statsError]: "timeout",
       [SLOTS.statsMeta]: { presets: ["today", "week", "month", "year", "custom"], labels: { today: "当日", week: "本周", month: "本月", year: "本年", custom: "自定义" } },
       [SLOTS.decisions]: decisionsFixture,

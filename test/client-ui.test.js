@@ -1369,12 +1369,6 @@ function statsWith(over) {
       observeBaseInputTokens: 40000,
       observeBaseOutputTokens: 3600,
       observeBaseDurationMs: 22000,
-      savedInputTokens: 16000,
-      savedOutputTokens: 0,
-      savedTotalTokens: 16000,
-      savedDurationMs: 7000,
-      savedRatio: 0.5797,
-      savedTimeRatio: 0.3181,
       avgDurationMs: 1250,
     },
     rows: [
@@ -1391,10 +1385,6 @@ function statsWith(over) {
         observeInputTokens: 16000,
         observeOutputTokens: 2400,
         observeDurationMs: 10000,
-        savedInputTokens: 12000,
-        savedOutputTokens: 0,
-        savedDurationMs: 5000,
-        savedRatio: 0.6,
       },
       {
         provider: "siliconflow",
@@ -1409,25 +1399,12 @@ function statsWith(over) {
         observeInputTokens: 8000,
         observeOutputTokens: 1200,
         observeDurationMs: 5000,
-        savedInputTokens: 4000,
-        savedOutputTokens: 0,
-        savedDurationMs: 2000,
-        savedRatio: 0.33,
       },
     ],
     byProvider: [],
     byPoint: [],
     recordCount: 12,
-    /**
-     * 节省量的来源说明。节省量只由观察模式的记录贡献，所以服务端必须
-     * 把「有多少条记录参与了节省」一起下发，界面才能解释「节省为 0」。
-     */
-    savings: {
-      observeRequests: 8,
-      totalRequests: 12,
-      byMode: { observe: 8, enforce: 4, off: 0, unknown: 0 },
-      unavailable: false,
-    },
+
     presets: ["today", "week", "month", "year", "custom"],
     labels: { today: "当日", week: "本周", month: "本月", year: "本年", custom: "自定义" },
     legacy: { included: false, count: 0, note: "" },
@@ -1507,7 +1484,7 @@ test("统计：自定义范围要填全起止才发请求", async () => {
   );
 });
 
-test("统计：横向对比表按 provider × model 列出，节省量另有对比表", async () => {
+test("统计：横向对比表按 provider × model 列出", async () => {
   const { text } = await render(stateWith({}), {
     slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: statsWith({}) },
   });
@@ -1518,12 +1495,6 @@ test("统计：横向对比表按 provider × model 列出，节省量另有对�
   assert.ok(text.includes("Kev-4B"), "对比表应列出 model");
   assert.ok(text.includes("provider / model"), "应有一列说明这是 provider/model 组合");
   assert.ok(text.includes("横向对比"), "应有「横向对比」一节");
-  assert.ok(text.includes("节省量对比"), "应有「节省量对比」一节");
-  // 数字带千分位分组：同一个值在两个地方显示成两种写法最难核对。
-  assert.ok(
-    text.includes("16,000"),
-    `应显示节省的 input token（分组后），实际：\n${text.slice(0, 900)}`,
-  );
   // 耗时按量级换单位（totals.durationMs = 15000 → 「15s」），
   // 而不是甩一个「15000ms」；超过一分钟才换成 m/s。
   assert.ok(
@@ -1532,82 +1503,7 @@ test("统计：横向对比表按 provider × model 列出，节省量另有对�
   );
 });
 
-test("统计：说明基线口径（用户必须知道「省了多少」相对什么算）", async () => {
-  const { text } = await render(stateWith({}), { slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: statsWith({}) } });
-  assert.ok(
-    text.includes("基线 = 不启用本插件的缓存与上下文压缩时"),
-    `应说明基线口径，实际：\n${text.slice(0, 1200)}`,
-  );
-});
 
-test("统计：节省量一节写明只统计「观察」模式", async () => {
-  // 用户明确要求：UI 要说明「节省」只在观察模式下才有意义。
-  // 提示必须紧贴数字看得到的地方，不能只塞在脚注里。
-  const { text } = await render(stateWith({}), { slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: statsWith({}) } });
-  assert.ok(
-    text.includes("节省量只统计"),
-    `应说明节省量只统计观察模式，实际：\n${text.slice(0, 1400)}`,
-  );
-  assert.ok(
-    text.includes("观察"),
-    `应出现「观察」二字，实际：\n${text.slice(0, 1400)}`,
-  );
-  // 汇总卡片的标题也要带上来源标记：读者看卡片时不一定往下读。
-  assert.ok(
-    text.includes("（观察）"),
-    `汇总卡片应标注「（观察）」，实际：\n${text.slice(0, 1400)}`,
-  );
-  // 节省量那一节的标题同样要标。
-  assert.ok(
-    text.includes("节省量对比（观察模式"),
-    `节省量对比一节标题应标注观察模式，实际：\n${text.slice(0, 1400)}`,
-  );
-  // 口径脚注里解释「为什么只有观察模式算数」。
-  assert.ok(
-    text.includes("普通 LLM 路径并没有真的发生"),
-    `脚注应解释生效模式为何不计入，实际：\n${text.slice(0, 1400)}`,
-  );
-});
-
-test("统计：没有观察模式的记录时说明「节省为 0」不等于「没省」", async () => {
-  // 「省了 0」与「没有可比对的数据」是两件事：前者说明观察模式下确实
-  // 没省，后者说明这段时间根本没在观察模式跑。界面上必须区分，否则
-  // 用户会得出完全错误的结论。
-  const { text } = await render(stateWith({}), {
-    slots: {
-      [SLOTS.tab]: "stats",
-      [SLOTS.stats]: statsWith({
-        savings: {
-          observeRequests: 0,
-          totalRequests: 12,
-          byMode: { observe: 0, enforce: 12, off: 0, unknown: 0 },
-          unavailable: true,
-        },
-      }),
-    },
-  });
-  assert.ok(
-    text.includes("没有一条来自观察模式"),
-    `应说明本区间没有观察模式的记录，实际：\n${text.slice(0, 1600)}`,
-  );
-  assert.ok(
-    text.includes("不是「一点也没省」"),
-    `应区分「没有可比数据」与「没省」，实际：\n${text.slice(0, 1600)}`,
-  );
-});
-
-test("统计：按模式分账，说明节省量的来源", async () => {
-  // 用户要能看出「节省量是从多少条记录算出来的」。
-  const { text } = await render(stateWith({}), { slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: statsWith({}) } });
-  assert.ok(
-    text.includes("按模式分账"),
-    `应给出按模式的分账，实际：\n${text.slice(0, 1600)}`,
-  );
-  assert.ok(
-    text.includes("观察"),
-    `分账里应出现「观察」，实际：\n${text.slice(0, 1600)}`,
-  );
-});
 
 test("统计：含历史推算数据时明确标注", async () => {
   // 统计结果由 /stats 单独下发，不在 status 里——通过 useState 槽位注入。
@@ -3068,10 +2964,9 @@ test("图表：没有图表模块时统计页照常显示数字表格（降级�
     },
   });
   assert.equal(findAllByType(tree, "Sparkline").length, 0, "没模块时不该渲染图表");
-  // 数字与表格仍在：合计、对比表、节省量都能看到。
+  // 数字与表格仍在：合计、对比表都能看到。
   assert.ok(text.includes("用量统计与对比"), "统计页标题应在");
   assert.ok(text.includes("横向对比"), "对比表应在");
-  assert.ok(text.includes("节省量对比"), "节省量表应在");
   assert.ok(text.includes("48000") || text.includes("24,000") || text.includes("24000"), "合计数字应在");
 });
 
@@ -3104,26 +2999,7 @@ test("图表：裁决构成条只在有裁决时出现，且不含「未裁决�
   assert.equal(findAllByType(bare, "SegmentedBar").length, 0, "没有裁决时不该画构成条");
 });
 
-test("图表：节省量对比只在「观察模式有数据」时画，且带基线", async () => {
-  // 节省量是反事实数字，最容易误读。没有观察模式记录时画一条「实际=基线」
-  // 的满格条，会被读成「一点没省」——所以要整块不画。
-  const { tree } = await render(stateWith({}), {
-    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: statsWithSeries({}), 19: chartsFixture },
-  });
-  const bullets = findAllByType(tree, "Bullet");
-  assert.ok(bullets.length >= 1, "有观察模式数据时应渲染节省量对比");
-  const inputBullet = bullets.find((node) => node.props.target === 40000);
-  assert.ok(inputBullet !== undefined, "子弹图应把基线作为 target");
-  assert.equal(inputBullet.props.value, 16000, "条长应是实际消耗");
 
-  const unavailable = statsWithSeries({
-    savings: { observeRequests: 0, totalRequests: 12, byMode: { observe: 0, enforce: 12, off: 0, unknown: 0 }, unavailable: true },
-  });
-  const { tree: bare } = await render(stateWith({}), {
-    slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: unavailable, 19: chartsFixture },
-  });
-  assert.equal(findAllByType(bare, "Bullet").length, 0, "没有观察模式数据时不该画节省量对比");
-});
 
 test("图表：请求次数排序条只取前 8 个组合", async () => {
   // 行数一多，横向条的标签会挤在一起。图表负责「看出头部」，表格
@@ -3141,10 +3017,6 @@ test("图表：请求次数排序条只取前 8 个组合", async () => {
     observeInputTokens: 0,
     observeOutputTokens: 0,
     observeDurationMs: 0,
-    savedInputTokens: 0,
-    savedOutputTokens: 0,
-    savedDurationMs: 0,
-    savedRatio: 0,
   }));
   const { tree } = await render(stateWith({}), {
     slots: { [SLOTS.tab]: "stats", [SLOTS.stats]: statsWithSeries({ rows: manyRows }), 19: chartsFixture },

@@ -379,7 +379,6 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.de-settings .de-stats__metric-value--saved,
 .de-settings .de-stats__metric-value--allow { color: var(--dsw-alias-label-success, var(--de-text)); }
 .de-settings .de-stats__metric-value--ask { color: var(--dsw-alias-label-warning, var(--de-text)); }
 .de-settings .de-stats__metric-value--reject { color: var(--dsw-alias-label-error, var(--de-text)); }
@@ -401,7 +400,7 @@
 }
 .de-settings .de-stats__td--name { text-align: left; }
 .de-settings .de-stats__td--sub { color: var(--de-muted); font-size: 10px; }
-.de-settings .de-stats__td--saved { color: var(--dsw-alias-label-success, var(--de-text)); }
+
 /* Notices: one neutral line block for caveats, one warning tone, one error tone. */
 .de-settings .de-stats__notice {
   margin-top: var(--de-space-2); padding: var(--de-space-1) 10px;
@@ -421,7 +420,7 @@
   color: var(--de-muted); font-size: 11px; line-height: 1.6;
 }
 .de-settings .de-stats__charts { display: flex; flex-direction: column; gap: var(--de-space-1); margin-top: var(--de-space-1); }
-/* 区块内的二级标题（例如「横向对比」里的节省量小节）。 */
+/* 区块内的二级标题。 */
 .de-settings .de-stats__subtitle {
   margin: var(--de-space-2) 0 0; font-size: 13px; font-weight: 600; color: var(--de-text);
 }

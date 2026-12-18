@@ -49,7 +49,7 @@ const ANCHORS = [
   [3865, "22-chart-geometry.js"],
   [4080, "23-chart-render-basic.js"],
   [4336, "24-chart-render-ranking.js"],
-  [4667, "25-chart-render-savings.js"],
+  [4667, "25-stats-tab-render-shared.js"],
   [4829, "26-stats-tab-props.js"],
   [5175, "27-stats-tab-trend.js"],
   [5309, "28-stats-tab-verdicts.js"],

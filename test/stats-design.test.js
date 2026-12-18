@@ -84,10 +84,6 @@ const stats = {
     observeBaseInputTokens: 40000,
     observeBaseOutputTokens: 3600,
     observeBaseDurationMs: 22000,
-    savedInputTokens: 16000,
-    savedOutputTokens: 0,
-    savedDurationMs: 7000,
-    savedRatio: 0.5797,
   },
   rows: [
     {
@@ -103,10 +99,6 @@ const stats = {
       observeInputTokens: 16000,
       observeOutputTokens: 2400,
       observeDurationMs: 10000,
-      savedInputTokens: 12000,
-      savedOutputTokens: 0,
-      savedDurationMs: 5000,
-      savedRatio: 0.6,
     },
   ],
   byPoint: [
@@ -126,12 +118,6 @@ const stats = {
     ],
     otherVerdictCount: 0,
     otherVerdicts: [],
-  },
-  savings: {
-    observeRequests: 8,
-    totalRequests: 12,
-    byMode: { observe: 8, enforce: 4, off: 0, unknown: 0 },
-    unavailable: false,
   },
   series: {
     bucket: "hour",
@@ -308,8 +294,6 @@ test("指标格、表格与提示条都走类名", async () => {
   const tables = nodes(root, (node) => hasClass(node, "de-stats__table"));
   assert.ok(tables.length >= 3, `对比 / 裁决 / 分账三张表都应存在，实际 ${tables.length}`);
   assert.ok(nodes(root, (node) => hasClass(node, "de-stats__td")).length > 0, "单元格缺 de-stats__td");
-  assert.ok(nodes(root, (node) => hasClass(node, "de-stats__td--saved")).length > 0,
-    "节省量单元格缺 de-stats__td--saved（绿色语义由 CSS 承担）");
   assert.ok(nodes(root, (node) => hasClass(node, "de-stats__th")).length > 0, "表头缺 de-stats__th");
 });
 

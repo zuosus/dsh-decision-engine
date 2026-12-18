@@ -41,7 +41,7 @@ longer affects the next.
   random `observe` sequences, plus direct `bucket.push()` bypassing `observe()`
   — 0 mismatches.
 - **stats.aggregate**: full JSON semantic fingerprint (totals, byProvider,
-  byPoint, outcomes, savings, rows, first row) byte-identical before/after.
+  byPoint, outcomes, rows, first row) byte-identical before/after.
 - **Credential memo**: proven to still pick up external edits — edit, delete,
   recreate, and newly-added-key cases all return correct fresh values (no
   stale reads, no cached negatives).

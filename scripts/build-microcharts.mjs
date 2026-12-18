@@ -62,8 +62,6 @@ mkdirSync(join(scratch, "src"), { recursive: true });
  *   SparkBar      离散柱（每桶一根，走势的柱状版）
  *   MiniBar       横向比较（provider×model 之间谁多谁少）
  *   SegmentedBar  占比构成（allow/ask/reject 三格）
- *   Bullet        目标达成（节省量的实际 vs 基线）
- *   Delta         有符号变化（节省比例这样一个 +/- 数字）
  *   MicroDonut    圆环占比（按决策点分账的构成）
  *
  * 少导出一种就少一份要审的第三方代码；加图型请同时补测试与 DEC 条目。
