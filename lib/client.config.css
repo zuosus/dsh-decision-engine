@@ -84,12 +84,13 @@
 .de-settings .de-slow__icon { color: var(--dsw-alias-state-warn-primary, #d9822b); }
 .de-settings .de-slow__text { margin: 4px 0 0; color: var(--de-muted); }
 .de-settings .de-cfg { display: flex; flex-direction: column; gap: 0; }
-/* A tab's body is the whole section now; the tab bar above is the navigation.
- * Keep the tone line on the left so the four config tabs still read as one system. */
+/* A tab's body is the whole section now; the top segmented control is the
+ * navigation. No left rule or indent: content starts flush with the navigation
+ * and the stats tab (DEC-146). */
 .de-settings .de-cfg__section {
   display: flex; flex-direction: column;
-  padding: var(--de-space-1) 0 0 var(--de-space-2);
-  border-left: 2px solid var(--de-border);
+  padding: var(--de-space-1) 0 0 0;
+  border-left: 0;
 }
 .de-settings .de-cfg__row {
   display: grid !important;

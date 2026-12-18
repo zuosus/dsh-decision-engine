@@ -159,6 +159,13 @@ test("static configuration stylesheet uses scoped semantic spacing tokens", () =
   assert.match(css, /--de-space-2\s*:/, "static CSS must define semantic spacing token --de-space-2");
 });
 
+test("配置分区正文不再画左侧竖线，也不留左缩进（DEC-146）", () => {
+  const match = /^\.de-settings \.de-cfg__section\s*\{([\s\S]*?)\}/m.exec(css);
+  assert.ok(match, "CSS 缺少 .de-settings .de-cfg__section 规则");
+  assert.match(match[1], /border-left:\s*(?:0|none)/, "非 stats 的四个 tab 正文左侧不再有竖线");
+  assert.match(match[1], /padding:\s*var\(--de-space-1\)\s+0\s+0\s+0/, "去掉左侧内边距，正文与导航、统计页左对齐");
+});
+
 test("single-file loader embeds the static stylesheet without drift", () => {
   const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
   const embedded = source.match(/const CFG_SECTION_CSS\s*=\s*`([\s\S]*?)`;/);

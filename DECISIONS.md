@@ -2,6 +2,27 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-146 移除配置分区正文左侧竖线与左缩进（2026-12-18）
+
+**背景**：用户反馈设置里除 stats 外，其他 tab 的内容最左边都有一条竖线，要求移除它。该竖线来自 .de-settings .de-cfg__section 的 border-left: 2px solid var(--de-border)，同时附带 8px 左内边距；顶层导航改为分段控件（DEC-145）后它已无分组语义，只剩下无意义的装饰。
+
+**决定**：
+
+1. .de-settings .de-cfg__section 去掉左侧竖线（border-left: 0）和左内边距（padding: var(--de-space-1) 0 0 0），正文左边缘与顶层分段导航、统计页正文对齐。
+2. 分组语义色调 class（de-cfg__section--business/warn/success/neutral）保留为结构钩子，不再用于绘制左侧竖线；更新 30-config-sections-meta.js 与 33-config-page-actions.js 中关于「左侧竖线」的过时注释。
+3. test/config-design.test.js 新增 1 条回归测试：钉住 .de-cfg__section 无 border-left 实线且左缩进为 0。
+
+**为什么**：竖线加左缩进会让四个配置 tab 的正文比 stats 与顶层导航缩进 8px，且没有对应信息；去掉后各 tab 正文左边缘统一。
+
+**验证**：
+
+- 先红后绿：新增测试在改 CSS 前失败，改后通过。
+- 全量 node --import ./test/support/offline.mjs --test test/ **1445/1445** 通过；node scripts/build-client.mjs --check、node --check lib/client.js、node scripts/verify-wiring.mjs 通过。
+- Playwright：计算样式 border-left-width 为 0px、border-left-style 为 none、padding-left 为 0px；section、row、顶层导航、stats 容器的左边缘均为 36px，完全对齐；无横向溢出。
+
+**改动文件**：lib/client.config.css、lib/client-src/30-config-sections-meta.js、lib/client-src/33-config-page-actions.js、lib/client.js（重建）、test/config-design.test.js、DECISIONS.md。
+
+
 ## DEC-145 设置面板五个大 tab 改用统一 segmented control（2026-12-18）
 
 **背景**：用户要求整个 setting panel 的大 tab（连接方式 / 守卫行为 / 任务档位 / 记录与展示 / 统计与对比）也使用 segmented control 作为 UI，而不是带下划线的 tab bar。
