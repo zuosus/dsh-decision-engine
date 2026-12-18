@@ -1,6 +1,76 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-135 服务端下发文案自带英文对照，界面读数据而不是读词典（2026-12-18）
+
+**背景**：用户反馈「DSH 已经切成英文，`从不询问用户；只有高风险调用会被直接拦下`
+这类提示还是中文」。用临时脚本真的 `apply()` 插件取 `/decisions` 载荷、再用
+bundle 按 `en` 渲染，查出**15 条**残留，全部来自服务端下发的文案：四档审核比例的
+summary、`spawnModel` 的 label/summary/gate、以及**每一个**决策点的 trigger。
+根因不是词典漏了几行，而是**取词的位置**错了：
+
+- 界面一半的文案是服务端**运行期**下发的（档位名/说明、决策点名/说明/触发时机/
+  触发闸/端点要求）；
+- 客户端 `tr()` 只认「整段中文命中词典」，而词典 `lib/client-src/0?-i18n-*.js`
+  是**静态**的；
+- 于是「只改服务端一个文件就写好双语」的东西，仍要靠人来客户端再抄一遍。抄漏的
+  地方全部变成用户可见的中文：`tolerance.js` 早就写着 `summaryEn`，但
+  `decisionsPayload()` 连字段都没下发，`ToleranceSlider` 也只读 `summary`；
+  trigger 更隐蔽——它被拼进 `${hook} · ${trigger}` **整段**后才交给 `tr()`，
+  这是 DEC-127 已经判过一次的用法错误，当时只修了任务档位那一处。
+
+**决定**：
+
+1. **数据自带英文，界面就读数据**。`lib/index.js` 的 `decisionsPayload()` 给每个
+   中文字段并排下发 `triggerEn` / `summaryEn` / `savingEn` / `gateEn` /
+   `requirementEn`（`labelEn` 本来就有）。`lib/decision-points.js` 补齐缺的
+   8 条 `gateEn` 与 1 条 `requirementEn`，文件头的字段说明写明「`*En` = 该字段的
+   中英对照，新增一档/一个点只改这里就两边正确」。
+2. **客户端加一个取词入口** `serverText(item, key)`（`15-config-values-and-url.js`）：
+   中文界面取 `key`，英文界面优先 `${key}En`，没有才回落 `key`。既有的
+   `providerText()` 改为它的转发——provider 那套（DEC-093）本来就是这条规则，
+   只是没推广到档位与决策点。
+3. **渲染点全部改走 `serverText`**：档位名、当前档说明、档位按钮的 `title`
+   tooltip、决策点名字/说明/触发时机/触发闸/端点要求（配置页与任务档位 tab）。
+4. **拼接处必须拆开**：元信息行从整段模板串改成四个 child
+   （`hook`、` · `、`serverText(point, "trigger")`、统计尾巴）。`hook` 是机器名
+   不翻，翻的是 child，不是拼好的整段。
+5. **词典降级为兜底**：`EN_LABELS` / `EN_MISC` 的中文条目保留，专门服务「老服务端
+   只下发中文」，并新增一条用例钉住这个回落。
+6. **新增 `test/i18n-server-payload.test.js`（7 条）**，用**真实载荷**而不是夹具，
+   分三层断言：载荷层（每个中文字段必须带非中文的 `*En`）、渲染层（配置页 +
+   决策历史页英文渲染零 CJK，且 `Never asks…` / `Subagent model` /
+   `every tool call` 确实出现）、回落层（剥掉全部 `*En` 后仍能靠词典翻出
+   `Autonomous`）。
+
+**为什么**：
+
+- **为什么不补完那 15 行词典就收工**：补完这一批，下一个加档位、加决策点的人仍然
+  要靠「记得来客户端抄一遍」，而**没有任何测试会因为他没抄而变红**——旧用例的
+  `decisions` 是手写夹具，字符串恰好都在词典里，`tolerance` 干脆没下发，滑块整块
+  不渲染。规则改成「数据自带双语」后，`test/tolerance.test.js` 与新的载荷测试就
+  是强制的。
+- **为什么不做成「中文走词典、英文走 `*En`」之外的第三种**（比如服务端按请求语言
+  只下发一种）：面板的语言是**宿主 locale**，不在插件请求里；加语言参数要把
+  `/decisions`、`/status`、`/session-decisions` 三条都改一遍，还要处理「切语言后
+  缓存的旧语言载荷」，而双语字段本来就已在数据文件里。
+- **为什么渲染测试必须真启插件**：本次 15 条残留没有一条是手写在测试里的字符串能
+  暴露的。夹具测的是「我记得登记的词」，真实载荷测的是「服务端到底下发了什么」。
+
+**验证**：新用例实现前先红（7 条里 5 条失败，断言消息里直接印出用户看到的四句中文
+档位说明），实现后 7/7 绿。临时审计脚本渲染六个 tab + 决策历史页：英文界面中文残留
+**15 条 → 0 条**；同脚本按 `zh` 渲染仍有 153 条中文（中文界面逐字未变，中文仍是源
+语言，DEC-051）。全量 `node --test test/` **1409 通过 / 1409**（连跑两次全绿；首跑
+出现过一次 `sandbox-escalation` 的调用计数失败，单独跑该文件 15/15 绿、`main` 基线
+同文件亦绿，与本改动无关，属该类断言的既有偶发）。`build-client --check` 同步、
+`verify-wiring` 通过、无新增出网（`test/no-network.test.js` 在套件内）。
+
+**改动文件**：`lib/decision-points.js`、`lib/index.js`、
+`lib/client-src/15-config-values-and-url.js`、
+`lib/client-src/36-config-page-guard-items.js`、
+`lib/client-src/40-config-page-task-tier.js`、`lib/client.js`（重建）、
+`test/i18n-server-payload.test.js`（新增）、`DECISIONS.md`。
+
 ## DEC-134 子任务分派加「分派偏好」：软偏置，但真的改变结果（2026-12-18）
 
 **背景**：用户要求给「守卫行为」加一项 **subagent delegation 偏好**，三档可选
