@@ -2,6 +2,26 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-141 精简 README、去掉「多份免费配置」一节，发布 3.1.0（2026-12-18）
+
+**背景**：用户要求 README 去掉第 6 节「多份免费配置」（Several free configs / 多份免费配置：逐条测速，用最快的）并减少文字数量，然后发布 3.1.0 到 npm。
+
+**决定**：
+
+1. 两份 README（`README.md` / `README.zh.md`）整节删除「多份免费配置」；正文从 115 行压到 69 行（英文 3108 → 1002 words，中文 8207 → 1232 字），保留运行要求、3.0.0 迁移小节与 §1–§5 的事实要点；§3 补上 DEC-138/139/140 的现行界面行为（短标签、未选中模型不显示任何 tag）。
+2. `package.json` 版本从 3.0.0 升到 3.1.0；`test/release-manifest.test.js` 的版本断言从「精确等于 3.0.0」改为「主版本 3 且不低于 3.0.0」，3.0.0 迁移契约（迁移小节、engines.dsh、agent.model.select()）继续保留。
+3. 通过 publish-deploy skill 的 preflight / publish 流程发布 3.1.0（凭据运行时检查，先计划与 dry-run，经用户确认后 `--yes`，发布后回查 registry）。
+
+**为什么**：README 是 npm 包的门面，第 6 节的多通道测速细节对多数读者是噪音；压缩后只留下快速上手与迁移必需的信息。版本断言改为下界，避免每次发版改测试，同时仍钉住 3.0.0 的破坏性契约。
+
+**验证**：
+
+- 全量 `node --import ./test/support/offline.mjs --test test/` 第二次 **1433/1433** 通过（首跑有一条无关偶发 `test/scope-guard.test.js`，单跑该文件 10/10 绿）；`node scripts/build-client.mjs --check` 通过。
+- npm 发布结果见本轮发布回查（3.1.0 是否已在 registry）。
+
+**改动文件**：`README.md`、`README.zh.md`、`package.json`、`test/release-manifest.test.js`、`DECISIONS.md`。
+
+
 ## DEC-140 未选中的模型不显示任何 tag：即使它在别的档位组被选中（2026-12-18）
 
 **背景**：用户要求「没有被选中的 model 就不要显示任何 tag（哪怕在其他 group 被选中也不行）」。DEC-138/139 之后，模型行的强度胶囊原本就只给已选模型；但 hidden、cooling、强度状态、declarable 四类胶囊仍挂在所有模型上，导致每个档位组重复出现一大串与当前选择无关的状态（预览里 38 个胶囊，只有少数属于本组选中项）。

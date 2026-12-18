@@ -79,8 +79,9 @@ test("版本比较器本身是对的（否则下面的断言毫无意义）", ()
   assert.equal(compareVersions("0.3.0", "0.3.0"), 0);
 });
 
-test("包版本是 3.0.0：主版本已经落在破坏性变更上（DEC-133）", () => {
-  assert.equal(PKG.version, "3.0.0");
+test("包版本不低于 3.0.0：主版本已经落在破坏性变更上（DEC-133 / DEC-141）", () => {
+  assert.equal(parseVersion(PKG.version).nums[0], 3, "主版本必须仍是 3");
+  assert.ok(compareVersions(PKG.version, "3.0.0") >= 0, "版本必须不低于 3.0.0");
 });
 
 test("engines.dsh 覆盖 DSH 0.3（含预发布），且不再声称支持 0.2", () => {
