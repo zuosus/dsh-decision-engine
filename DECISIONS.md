@@ -2,6 +2,36 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-142 任务档位三档模型组收进 segmented control 分页展示（2026-12-18）
+
+**背景**：用户要求把任务档位页的三档模型组收在一个 segmented control 下，用切换 segment 的方式展示页面，不再把三个 group 平铺在一起。
+
+**决定**：
+
+1. **一个 segmented control 驱动三页**：判定设置下方新增三等分的分档控件（关键/攻坚、常规、工具），复用 `.de-cfg__seg de-cfg__seg--block` 外形；默认显示关键/攻坚，点击只切换本地 `activeTaskTier` 状态，不写配置、不发保存请求。segment 使用 `aria-pressed` 选中态、`aria-controls` 指向页面，并用各自内部文字 span 作为 `aria-labelledby` 的可解析目标。
+2. **三页常驻、非当前页 hidden**：与顶层 tab 同款，三档面板都保留在树里，仅当前档没有 `hidden`；页面容器从三列自适应网格改为单列 `.de-task-tier__pages`，并为 `.de-task-tier__card[hidden]` 显式写 `display:none`（卡片自身的 `display:flex` 会覆盖浏览器默认 hidden 规则）。
+3. **状态放在最后一个 useState**：`activeTaskTier` 加在 `DecisionEnginePage` 所有既有 useState 之后（槽位 25），不挪动渲染测试注入的既有槽位；通过 props 传给 `renderTaskTierTab`。
+4. **守住分片行数上限**：40 号分片原本已 494 行，把三档元数据、判定时机文案、`taskTierSegmentedControl` 与 `taskTierPanelProps` 拆到新的 `44-task-tier-segmented.js`；40 号降到 465 行。
+5. **i18n 与文档**：分档短标签（Critical / Routine / Tool）、组名 `aria-label` 加入配置词典；中英 README 与 `lib/client-src/README.md` 同步描述。
+
+**为什么**：
+
+- 三档并排时模型列表把页面撑得很长，且一次只能改一档；分段控件把当前焦点收成一页，标题与强度策略徽标随页面呈现，页内所有既有交互（点选模型、不可用路由、提示、强度胶囊）保持不变。
+- 用 hidden 而不是卸载页面：与配置页五个一级 tab 的既有约定一致，切换不丢滚动/草稿，且不改变既有行查询契约（三档 DOM 仍在）。
+- 新分片而不是继续压缩 40 号：40 号已贴近 500 行预算，分段控件与档位元数据是独立职责。
+
+**验证**：
+
+- `test/task-tier-ui.test.js` 新增 4 条（默认仅关键页可见且三页 id/aria-controls 关联、切到常规/工具仅对应页可见、点 segment 调 setActiveTaskTier 且无网络/保存、英文短标签翻译）；`test/config-design.test.js` 新增 1 条（单列页面、hidden 必须 display:none、不再三列网格）。实现前 5 条先红，实现后针对两文件 **59/59** 绿。
+- 全量 `npm test` 首跑 1437/1438，唯一失败为已知偶发 `test/sandbox-escalation.test.js`「打开且模型判定放行：直接批准，不再弹卡」（与本次改动无关）；单跑该文件通过，复跑全量 **1438/1438** 通过。`node scripts/build-client.mjs --check`、`node --check lib/client.js`、`node scripts/verify-wiring.mjs` 均通过。
+- Playwright（真实客户端 bundle + React 19，本地桩数据）渲染中/英 × 浅/深四套：三个 segment 等宽、默认为关键/攻坚；依次点击常规/工具/关键/攻坚后，任一时刻仅对应 `[data-tier-group]` 可见，其余 `hidden` 且计算样式 `display:none`；无横向溢出（scrollWidth 954 = 内容宽），切换期间 `window.__previewWrites` 保持 0。390px 窄屏：三个 segment 各 91px 宽、不溢出，切到工具页正常。
+
+**改动文件**：`lib/client-src/02-i18n-config-dictionary.js`、`lib/client-src/31-config-page-state.js`、`lib/client-src/39-config-page-render.js`、`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/44-task-tier-segmented.js`（新增）、`lib/client.config.css`、`lib/client.js`（重建）、`test/task-tier-ui.test.js`、`test/config-design.test.js`、`README.md`、`README.zh.md`、`lib/client-src/README.md`、`DECISIONS.md`。
+
+
+
+
+
 ## DEC-141 精简 README、去掉「多份免费配置」一节，发布 3.1.0（2026-12-18）
 
 **背景**：用户要求 README 去掉第 6 节「多份免费配置」（Several free configs / 多份免费配置：逐条测速，用最快的）并减少文字数量，然后发布 3.1.0 到 npm。

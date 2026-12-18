@@ -18,7 +18,7 @@ import { providerCatalog } from "../lib/providers.js";
 
 let loadSeq = 0;
 
-const SLOTS = { status: 0, draftState: 5, tab: 16, decisions: 11, pointsDraft: 12 };
+const SLOTS = { status: 0, draftState: 5, tab: 16, decisions: 11, pointsDraft: 12, activeTaskTier: 25 };
 
 function stateWith(over = {}) {
   return {
@@ -126,6 +126,7 @@ async function render({ status = stateWith(), decisions = decisionsWith(), slots
   const allSlots = { [SLOTS.status]: status, [SLOTS.decisions]: decisions, [SLOTS.tab]: "taskTier", [SLOTS.pointsDraft]: {}, ...slots };
 
   let stateIndex = 0;
+  const setters = [];
   const reactStub = {
     createElement(type, props, ...children) {
       return { type, props: props ?? {}, children: children.flat(Infinity) };
@@ -133,8 +134,13 @@ async function render({ status = stateWith(), decisions = decisionsWith(), slots
     useState(initial) {
       const index = stateIndex;
       stateIndex += 1;
-      if (Object.hasOwn(allSlots, index)) return [allSlots[index], () => {}];
-      return [typeof initial === "function" ? initial() : initial, () => {}];
+      const value = Object.hasOwn(allSlots, index)
+        ? allSlots[index]
+        : typeof initial === "function" ? initial() : initial;
+      return [
+        value,
+        (next) => setters.push({ index, value: typeof next === "function" ? next(value) : next }),
+      ];
     },
     useCallback: (fn) => fn,
     useRef: (value) => ({ current: value }),
@@ -202,6 +208,7 @@ async function render({ status = stateWith(), decisions = decisionsWith(), slots
   return {
     tree,
     calls,
+    setters,
     restore() {
       globalThis.fetch = originalFetch;
     },
@@ -1093,6 +1100,102 @@ test("子代理模型复用任务档位：服务端回显 true 时开关为按�
     const row = fieldRow(sectionOf(page.tree, "taskTier"), "spawnModelUseTaskTiers");
     const toggle = findAll(row, (node) => node.type === "button" && node.props["aria-pressed"] !== undefined)[0];
     assert.equal(toggle.props["aria-pressed"], true);
+  } finally {
+    page.restore();
+  }
+});
+
+test("三档模型组收在一个 segmented control 下：默认只显示关键/攻坚页，其余页 hidden", async () => {
+  const page = await render();
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const segmented = findAll(section, (node) => node.props?.["data-tier-segmented"] === "true")[0];
+    assert.ok(segmented !== undefined, "应有一个统一的分档 segmented control");
+    assert.ok((segmented.props.className ?? "").split(/\s+/).includes("de-cfg__seg"), "应复用配置页分段控件样式");
+    assert.equal(segmented.props.role, "group");
+    const segments = findAll(segmented, (node) => node.type === "button" && node.props["data-tier-tab"] !== undefined);
+    assert.deepEqual(segments.map((node) => node.props["data-tier-tab"]), ["critical", "regular", "tool"]);
+    assert.deepEqual(segments.map((node) => textOf(node).join("")), ["关键/攻坚", "常规", "工具"]);
+    assert.deepEqual(segments.map((node) => node.props["aria-pressed"]), [true, false, false]);
+    assert.equal(segments.filter((node) => node.props["aria-pressed"] === true).length, 1, "恰好一个 segment 处于选中态");
+    assert.deepEqual(segments.map((node) => node.props["aria-controls"]), [
+      "de-task-tier-panel-critical",
+      "de-task-tier-panel-regular",
+      "de-task-tier-panel-tool",
+    ]);
+    const pages = findAll(section, (node) => (node.props?.className ?? "").split(/\s+/).includes("de-task-tier__pages"))[0];
+    assert.ok(pages !== undefined, "三档应各自装在一个页面里，由同一个容器承载");
+    const panels = findAll(pages, (node) => node.props?.["data-tier-group"] !== undefined);
+    assert.deepEqual(panels.map((node) => node.props["data-tier-group"]), ["critical", "regular", "tool"]);
+    assert.deepEqual(panels.map((node) => node.props.id), segments.map((node) => node.props["aria-controls"]));
+    assert.deepEqual(panels.map((node) => node.props.hidden === true), [false, true, true], "默认仅关键/攻坚页可见，其余页 hidden");
+    for (const panel of panels) {
+      assert.equal(panel.props.role, "region");
+      const tabId = `de-task-tier-tab-${panel.props["data-tier-group"]}`;
+      assert.equal(panel.props["aria-labelledby"], tabId);
+      assert.equal(segments.find((node) => node.props["data-tier-tab"] === panel.props["data-tier-group"]).props.id, tabId);
+    }
+  } finally {
+    page.restore();
+  }
+});
+
+test("切 segment：常规/工具页变为可见，其余页 hidden（由 activeTaskTier 驱动）", async () => {
+  for (const activeTier of ["regular", "tool"]) {
+    const page = await render({ slots: { [SLOTS.activeTaskTier]: activeTier } });
+    try {
+      const section = sectionOf(page.tree, "taskTier");
+      const segmented = findAll(section, (node) => node.props?.["data-tier-segmented"] === "true")[0];
+      const segments = findAll(segmented, (node) => node.type === "button" && node.props["data-tier-tab"] !== undefined);
+      assert.deepEqual(
+        segments.map((node) => node.props["aria-pressed"]),
+        ["critical", "regular", "tool"].map((id) => id === activeTier),
+        `${activeTier} 档的 segment 应处于选中态`,
+      );
+      const panels = findAll(section, (node) => node.props?.["data-tier-group"] !== undefined);
+      assert.deepEqual(
+        panels.map((node) => node.props.hidden === true),
+        ["critical", "regular", "tool"].map((id) => id !== activeTier),
+        `只显示 ${activeTier} 页`,
+      );
+      const visible = panels.filter((node) => node.props.hidden !== true);
+      assert.equal(visible.length, 1);
+      assert.equal(visible[0].props["data-tier-group"], activeTier);
+    } finally {
+      page.restore();
+    }
+  }
+});
+
+test("点 segment：调用 setActiveTaskTier 切页，不触发保存或网络请求", async () => {
+  const page = await render();
+  try {
+    const segments = findAll(
+      sectionOf(page.tree, "taskTier"),
+      (node) => node.type === "button" && node.props["data-tier-tab"] !== undefined,
+    );
+    const requestCount = page.calls.length;
+    segments.find((node) => node.props["data-tier-tab"] === "regular").props.onClick();
+    segments.find((node) => node.props["data-tier-tab"] === "tool").props.onClick();
+    const calls = page.setters.filter((entry) => entry.index === SLOTS.activeTaskTier);
+    assert.deepEqual(calls.map((entry) => entry.value), ["regular", "tool"]);
+    assert.equal(page.calls.length, requestCount, "切换展示页只是界面状态，不应发出保存或网络请求");
+  } finally {
+    page.restore();
+  }
+});
+
+test("英文界面：分档 segmented control 的短标签也翻译", async () => {
+  const page = await render({ locale: "en" });
+  try {
+    const segmented = findAll(
+      sectionOf(page.tree, "taskTier"),
+      (node) => node.props?.["data-tier-segmented"] === "true",
+    )[0];
+    const segments = findAll(segmented, (node) => node.type === "button" && node.props["data-tier-tab"] !== undefined);
+    assert.deepEqual(segments.map((node) => textOf(node).join("")), ["Critical", "Routine", "Tool"]);
+    assert.equal(segmented.props["aria-label"], "Task tier model groups");
+    assert.equal(/[\u4e00-\u9fff]/.test(segmented.props["aria-label"]), false);
   } finally {
     page.restore();
   }

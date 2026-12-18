@@ -553,9 +553,15 @@
   line-height: 1.5;
   margin-bottom: var(--de-space-1);
 }
-.de-settings .de-task-tier__cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+/* 三档模型组由 segmented control 切页（DEC-142）：不再三列平铺；三段复用
+ * .de-cfg__seg--block 的等宽外形，只收窄上下留白。非当前页常驻但带 hidden，
+ * 卡片自身 display:flex 会盖过浏览器默认的 [hidden] 隐藏，必须显式 display:none。 */
+.de-settings .de-task-tier__seg {
+  margin: 0 0 var(--de-space-2);
+}
+.de-settings .de-task-tier__pages {
+  display: flex;
+  flex-direction: column;
   gap: var(--de-space-2);
 }
 .de-settings .de-task-tier__card {
@@ -565,6 +571,9 @@
   padding: var(--de-space-2);
   border: 1px solid var(--de-border);
   border-radius: var(--de-radius);
+}
+.de-settings .de-task-tier__card[hidden] {
+  display: none;
 }
 .de-settings .de-task-tier__card-head {
   display: flex;
@@ -719,11 +728,7 @@
   gap: 4px 6px;
 }
 
-@container (max-width: 640px) {
-  .de-settings .de-task-tier__cards { grid-template-columns: 1fr; }
-}
-
-/* 跨档冷却区块（DEC-130）：放在三档卡片之后，只出现一次，避免重复。 */
+/* 跨档冷却区块（DEC-130）：放在三档页面之后，只出现一次，避免重复。 */
 .de-settings [data-cooldown-block="true"] {
   margin-top: var(--de-space-2);
   padding: var(--de-space-2);

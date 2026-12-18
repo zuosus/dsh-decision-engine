@@ -345,6 +345,21 @@ test("failed autosave is readable inside config root, retryable, and announced",
   assert.ok(live.some((node) => text(node).includes(failure)), "save failure needs role=status or role=alert");
 });
 
+test("任务档位三段页：单列页面、hidden 页面真正隐藏，不再三列平铺（DEC-142）", () => {
+  assert.match(css, /\.de-settings \.de-task-tier__seg\b/, "分档 segmented control 应有自己的间距规则");
+  assert.match(css, /\.de-settings \.de-task-tier__pages\b/, "三档页面应有统一容器样式");
+  assert.match(
+    css,
+    /\.de-settings \.de-task-tier__card\[hidden\]\s*\{[^{}]*display:\s*none/,
+    "卡片自带 display:flex 会盖过浏览器对 hidden 的默认隐藏，必须显式 display:none",
+  );
+  assert.doesNotMatch(
+    css,
+    /\.de-settings \.de-task-tier__cards\s*\{[^{}]*grid-template-columns:/,
+    "三档不再用三列/自适应网格平铺",
+  );
+});
+
 test("任务档位模型名只靠文字颜色区分：CSS 覆盖通用按钮的选中背景（DEC-123）", () => {
   assert.ok(css.trim(), "configuration stylesheet must exist");
   assert.match(css, /\.de-settings \.de-cfg__control button\.de-task-tier__model[^{}]*\{[^{}]*background:\s*transparent\s*!important/,

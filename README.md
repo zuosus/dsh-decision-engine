@@ -46,7 +46,7 @@ The decision model classifies the current task and switches the session to that 
 | **Routine** (`regular`) | everyday coding, edits, explanations, lookups | model default |
 | **Tool / mechanical** (`tool`) | already-decided actions, formatting, mechanical reads/writes | off / low preferred |
 
-On the **Task tiers** tab, each tier's model group is chosen by clicking model names from the host `llm` catalogue. A selected model shows its effort and status as short tags; unselected models show no tags, even if selected in another tier. Effort is not configurable per route: it is derived per tier, and there is no effort dropdown.
+On the **Task tiers** tab, the three model groups sit under one segmented control — **Critical**, **Routine**, **Tool** — and switching a segment shows only that tier's page. Within the active page, choose model names from the host `llm` catalogue. A selected model shows its effort and status as short tags; unselected models show no tags, even if selected in another tier. Effort is not configurable per route: it is derived per tier, and there is no effort dropdown.
 
 Routes are skipped for model-level reasons — no `llm` service, unregistered provider, unresolvable model, hidden in the model picker, or **credit-exhaustion cooldown**: a route that fails with out-of-credit / balance errors (`419`, `402`, `QUOTA`) is skipped by task tiers and subagent selection for 24 hours, with a **Lift cooldown** button on the page. Plain rate limits, auth errors, 5xx, timeouts and cancellations never trigger it. If you picked a model by hand this turn, task tiers stay out of the way for that turn. Below `taskTierConfidenceFloor` (default 0.35) the current model is kept; any failure, timeout or malformed answer changes nothing (fail-open).
 
