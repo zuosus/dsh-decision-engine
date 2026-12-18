@@ -810,3 +810,33 @@ test("任务档位布局：卡片不靠内联颜色硬编码选中态，交给 C
     page.restore();
   }
 });
+
+test("子代理模型复用任务档位：开关行存在、默认关闭、点击发出带 spawnModelUseTaskTiers 的 PUT", async () => {
+  const page = await render();
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const row = fieldRow(section, "spawnModelUseTaskTiers");
+    assert.ok(row !== undefined, "任务档位页应有 spawnModelUseTaskTiers 行");
+    const toggle = findAll(row, (node) => node.type === "button" && node.props["aria-pressed"] !== undefined)[0];
+    assert.ok(toggle !== undefined, "应有一个开关按钮");
+    assert.equal(toggle.props["aria-pressed"], false, "默认关闭");
+    toggle.props.onClick();
+    await settle();
+    const put = page.calls.find((call) => call.method === "PUT" && call.url.endsWith("/config"));
+    assert.ok(put !== undefined, "拨动开关应发出 PUT");
+    assert.equal(JSON.parse(put.body).spawnModelUseTaskTiers, true);
+  } finally {
+    page.restore();
+  }
+});
+
+test("子代理模型复用任务档位：服务端回显 true 时开关为按下态", async () => {
+  const page = await render({ status: stateWith({ spawnModelUseTaskTiers: true }) });
+  try {
+    const row = fieldRow(sectionOf(page.tree, "taskTier"), "spawnModelUseTaskTiers");
+    const toggle = findAll(row, (node) => node.type === "button" && node.props["aria-pressed"] !== undefined)[0];
+    assert.equal(toggle.props["aria-pressed"], true);
+  } finally {
+    page.restore();
+  }
+});

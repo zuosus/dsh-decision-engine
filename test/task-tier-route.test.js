@@ -442,3 +442,28 @@ test("POST /model-cooldown-clear：坏 JSON 被 400 拒绝，且不动磁盘（D
     env.restore();
   }
 });
+
+test("PUT /config 接受 spawnModelUseTaskTiers 并落盘，/status 回显；非法类型 400", async () => {
+  const env = setup();
+  try {
+    const before = await env.get("/status");
+    assert.equal(before.data.spawnModelUseTaskTiers, false, "默认关闭（升级不改变既有行为）");
+
+    const saved = await env.put("/config", { spawnModelUseTaskTiers: true });
+    assert.equal(saved.status, 200, JSON.stringify(saved.data));
+    assert.equal(saved.data.spawnModelUseTaskTiers, true);
+    assert.equal((await env.get("/status")).data.spawnModelUseTaskTiers, true);
+    assert.match(readFileSync(env.configPath, "utf8"), /^spawnModelUseTaskTiers: true$/m);
+
+    const bad = await env.put("/config", { spawnModelUseTaskTiers: "true" });
+    assert.equal(bad.status, 400);
+    assert.match(bad.data.error, /spawnModelUseTaskTiers/);
+    assert.equal((await env.get("/status")).data.spawnModelUseTaskTiers, true, "非法值不得覆盖已保存的 true");
+
+    const off = await env.put("/config", { spawnModelUseTaskTiers: false });
+    assert.equal(off.status, 200);
+    assert.equal((await env.get("/status")).data.spawnModelUseTaskTiers, false);
+  } finally {
+    env.restore();
+  }
+});

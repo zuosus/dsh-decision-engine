@@ -1,6 +1,36 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-137 子代理模型可选复用任务档位：档位标签 + 按档推导强度（2026-12-18）
+
+**背景**：用户指出分派新 subagent 同样需要预测任务所需的 reasoning 强度来决定模型，而任务档位已经有一套「三档模型组 + 按档固定推导强度」的机制，两者却完全不相通（`pointSpawnModel` 不 import `task-tier.js`，候选来自宿主授权清单，强度由 `depth` 分数预测）。用户要求「gracefully 地把它们连起来」。
+
+**决定**：
+
+1. **新增默认关闭的开关 `spawnModelUseTaskTiers`（默认 false）**，在「任务档位」页「判定设置」块中提供开关。升级后既有行为逐字不变；只有用户显式打开后才启用桥接。
+2. **复用而非复制**：`lib/adapters/spawn-candidates.js` 直接调用 `task-tier-candidates.js` 的 `collectCandidates(probe, groups, { isVisible, cooldown })`，与任务档位共用可见性、冷却、provider/model 有效性校验及 TTL 缓存，档位顺序与强度推导（`pickTierEffort`）完全一致。
+3. **宿主授权仍是上限**：父会话存在 `subagent/model-selection-policy` 的 `allowedModels` 时，档位候选只保留已授权的 provider/model 组合；桥接不扩大宿主允许子代理使用的路由范围。
+4. **单次组合选择**：候选带上 `tier` 与按档算好的 `effort`，在 choice 题里以 `Critical / demanding — provider/model` 这类带类别标签的选项呈现（与 taskTier 的格式一致），避免「档位与路由矛盾」。
+5. **强度按档固定推导**：选中带档位的候选时，`spec.decide` 返回 `tier` 与 `effort`（可能缺省 = 跟随模型默认），**不返回 `depth`**；适配器直接透传 `effort`，不再用 `resolveModelInfo` 的 `effortForScore` 回算。没有档位的候选（继承项、回退候选）保持旧的 `depth → effortForScore` 协议。
+6. **「继承 lead」必须始终合法**：若档位组里没有 lead 当前路由，把它作为**不带档位标签**的候选补在最前（不占 `spawnModelMaxCandidates` 名额）；选中它仍是 keep（不 select）。`build` 只给第一个匹配的候选标注「lead 当前路由」——档位组可能让同一路由在多档各出现一次（强度不同）。
+7. **回退与不介入**：开关关闭、档位组为空、或全部被授权/可见性/冷却/有效性过滤掉（只剩 lead 当前路由）时，回退到原宿主候选逻辑。显式 `provider/model` 与 `set_model` 覆盖仍优先于决策模型；`observe` 只记日志；解析异常/降级一律继承 lead（fail-open）。
+
+**为什么**：
+
+- **为什么默认关闭**：改变现有 `pointSpawnModel` 的候选来源与强度语义属于行为变更，必须由用户显式选择；关闭时旧测试逐条通过。
+- **为什么用档位标签而非两个问题**：决策端点只有 choice / score / noul；把档位与路由合成一个选项，二者在结构上不可能矛盾（与 taskTier 同一思路）。
+- **为什么不再用 depth**：按档固定推导是任务档位的既定语义（DEC-121）；带档位候选若再用预测深度回算，会绕过档位策略（例如关键档被算出低强度）。
+- **为什么不扩大授权**：`allowedModels` 是用户在 DSH 设置里对子代理可用的明确授权；桥接只新增候选来源，不能替用户放宽这一层。
+
+**验证**：
+
+- `test/spec.test.js` 新增 5 条：档位标签与 lead 标注、选中关键/常规档返回 tier+effort（不返回 depth）、无档位候选保持旧 depth 协议、当前路由 keep、未知档位名回退。
+- `test/spawn-adapter.test.js` 新增 7 条：档位候选装配与强度（max / 无 / off）、lead 当前路由作为继承项补最前、allowedModels 上限、档位全过滤回退宿主候选、开关关闭走原候选、选中关键档/常规档的 select 结果。
+- `test/task-tier-route.test.js` 新增 1 条（PUT 落盘与回显、非法类型 400、恢复 false）；`test/task-tier-ui.test.js` 新增 2 条（开关默认关、点击发出 PUT、回显按下态）。
+- 全量 `node --import ./test/support/offline.mjs --test test/` **1425/1425** 通过；`build-client --check` 同步；`verify-wiring` 通过。
+
+**改动文件**：`lib/points/spec.js`、`lib/adapters/spawn.js`、`lib/adapters/spawn-candidates.js`（新增）、`lib/config-schema.js`、`lib/index.js`、`lib/client-src/15-config-values-and-url.js`、`lib/client-src/16-config-patch-and-format.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client-src/39-config-page-render.js`、`lib/client-src/40-config-page-task-tier.js`、`lib/client.js`（构建产物）、`config.example.yml`、`README.md`、`README.zh.md`、`test/spec.test.js`、`test/spawn-adapter.test.js`、`test/task-tier-route.test.js`、`test/task-tier-ui.test.js`、`DECISIONS.md`。
+
 ## DEC-136 合并「记录与展示」与「模型与统计」两个 tab（2026-12-18）
 
 **背景**：用户要求把配置页两个相邻的 tab 合为一个，并移到「统计与对比」左边。原顺序：连接方式 / 守卫行为 / 记录与展示 / 任务档位 / 模型与统计 / 统计与对比。

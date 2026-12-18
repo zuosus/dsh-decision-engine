@@ -472,6 +472,13 @@ pointSpawnModel: off
 # spawnModelTools: [subagent, subagent_fork]  # preset 改名时同步改这里
 # spawnModelTaskChars: 1600   # 喂给决策模型的任务正文上限（字符）
 #
+# 复用任务档位（DEC-136）：默认关闭。开启后，派生 subagent 时优先用「任务档位」
+# 里配好的三档模型组当候选（候选标签带档位类别），思考强度按档固定推导
+# （关键=该模型最高强度、常规=跟随模型默认、工具=优先 off/low）；只使用宿主已
+# 授权给子代理的路由（allowedModels 是上限），档位为空或全部不可用时自动回退到
+# 原来的宿主候选。仅在 pointSpawnModel 为 enforce 时才真正改路由。
+# spawnModelUseTaskTiers: false
+#
 # 另有两个模型可调用工具（与上面这个开关无关地常驻注册）：
 #   list_models  查 provider / model / effort 清单
 #   set_model    为**本会话后续派生**的子代理指定模型与强度（clear: true 撤销）

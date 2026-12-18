@@ -681,3 +681,139 @@ test("没有 cooldown 依赖时行为与改动前一致（全部路由都可选�
   assert.equal(runner.asked.length, 1);
   assert.ok(runner.asked[0].input.routes.length >= 2, "缺依赖时不得少给候选");
 });
+
+// ------------------------------------------------------------ 档位候选桥接（DEC-136）
+
+/** 档位配置：三档各配一个模型组（用已有的 makeLlm 能解析的路由）。 */
+const TIER_CFG = {
+  ...CFG,
+  spawnModelUseTaskTiers: true,
+  taskTierCriticalModels: ["cheap/cheap-model"],
+  taskTierRegularModels: ["lead-prov/lead-model-a"],
+  taskTierToolModels: ["cheap/cheap-model-b"],
+};
+
+/** 选中某条带档位标签的路由（模拟决策模型返回 rN）。 */
+function pickTier(routeIndex, depth = 0.1) {
+  return {
+    mode: "enforce",
+    action: {
+      kind: "switch",
+      provider: routeIndex.provider,
+      model: routeIndex.model,
+      ...(routeIndex.tier === undefined ? {} : { tier: routeIndex.tier }),
+      ...(routeIndex.effort === undefined ? {} : { effort: routeIndex.effort }),
+      ...(routeIndex.depth === undefined ? {} : { depth: routeIndex.depth }),
+      reason: "test",
+    },
+  };
+}
+
+test("档位桥接：开关打开且档位可用时，候选来自三档模型组并带 tier/effort", async () => {
+  const lead = makeAgent({ sessionId: "tier-1", origin: undefined });
+  const runner = makeRunner({ answer: pick("cheap", "cheap-model", 0.1) });
+  const { preExecute } = mount({ cfg: TIER_CFG, runner, llm: makeLlm() });
+  await preExecute(subagentExec(lead), allow);
+  assert.equal(runner.asked.length, 1);
+  const routes = runner.asked[0].input.routes;
+  const tierKeys = routes.filter((route) => typeof route.tier === "string").map((route) => `${route.tier}:${route.provider}/${route.model}`);
+  assert.ok(tierKeys.includes("critical:cheap/cheap-model"), "关键档候选应出现");
+  assert.ok(tierKeys.includes("regular:lead-prov/lead-model-a"), "常规档候选应出现");
+  assert.ok(tierKeys.includes("tool:cheap/cheap-model-b"), "工具档候选应出现");
+  // 关键档最高强度；常规档无 effort；工具档 off/low。
+  const critical = routes.find((route) => route.tier === "critical" && route.provider === "cheap");
+  assert.equal(critical.effort, "max", "关键档应推导出该模型最高强度");
+  const regular = routes.find((route) => route.tier === "regular");
+  assert.equal("effort" in regular, false, "常规档不传强度");
+  const tool = routes.find((route) => route.tier === "tool");
+  assert.equal(tool.effort, "off", "工具档优先 off/low");
+});
+
+test("档位桥接：档位组里没有 lead 当前路由时，把它作为不带档位的继承项补在最前", async () => {
+  const lead = makeAgent({ sessionId: "tier-2", origin: undefined, provider: "strong", model: "pro" });
+  const runner = makeRunner({ answer: pick("cheap", "cheap-model", 0.1) });
+  const { preExecute } = mount({ cfg: TIER_CFG, runner, llm: makeLlm() });
+  await preExecute(subagentExec(lead), allow);
+  const routes = runner.asked[0].input.routes;
+  assert.deepEqual(routes[0], { provider: "strong", model: "pro" }, "继承项排第一且不带档位");
+  assert.ok(routes.some((route) => typeof route.tier === "string"), "档位候选仍在");
+});
+
+test("档位桥接：宿主授权清单是上限——未授权的档位路由不进入候选", async () => {
+  const lead = makeAgent({ sessionId: "tier-3", origin: undefined });
+  // 只授权 cheap/cheap-model，未授权 cheap/cheap-model-b 与 lead-prov/lead-model-a。
+  withPolicy(lead.session, [{ provider: "cheap", model: "cheap-model" }]);
+  const runner = makeRunner({ answer: pick("cheap", "cheap-model", 0.1) });
+  const { preExecute } = mount({ cfg: TIER_CFG, runner, llm: makeLlm() });
+  await preExecute(subagentExec(lead), allow);
+  const routes = runner.asked[0].input.routes;
+  assert.equal(routes.filter((r) => r.tier === "tool").length, 0, "未授权的工具档路由不应出现");
+  assert.equal(routes.filter((r) => r.tier === "regular").length, 0, "未授权的常规档路由不应出现");
+  assert.ok(routes.some((r) => r.tier === "critical"), "已授权的关键档路由应保留");
+});
+
+test("档位桥接：档位候选全被过滤后回退到宿主候选（不带 tier）", async () => {
+  const lead = makeAgent({ sessionId: "tier-4", origin: undefined });
+  // 授权清单里只有一条不在档位组里的路由 → 档位候选为空，回退宿主候选。
+  withPolicy(lead.session, [{ provider: "other", model: "host-model" }]);
+  const runner = makeRunner({ answer: pick("other", "host-model", 0.5) });
+  const { preExecute } = mount({ cfg: TIER_CFG, runner, llm: makeLlm() });
+  await preExecute(subagentExec(lead), allow);
+  const routes = runner.asked[0].input.routes;
+  assert.equal(routes.some((r) => typeof r.tier === "string"), false, "回退后不应带档位");
+  assert.ok(routes.some((r) => r.provider === "other" && r.model === "host-model"), "宿主授权路由应成为候选");
+});
+
+test("档位桥接：开关关闭时即使配了档位组也走原宿主候选", async () => {
+  const lead = makeAgent({ sessionId: "tier-5", origin: undefined });
+  withPolicy(lead.session);
+  const runner = makeRunner({ answer: pick() });
+  const offCfg = { ...TIER_CFG, spawnModelUseTaskTiers: false };
+  const { preExecute } = mount({ cfg: offCfg, runner, llm: makeLlm() });
+  await preExecute(subagentExec(lead), allow);
+  const routes = runner.asked[0].input.routes;
+  assert.equal(routes.some((r) => typeof r.tier === "string"), false, "开关关闭时不应出现档位候选");
+  assert.deepEqual(inputSummary(routes), ["lead-prov/lead-model", "cheap/cheap-model"]);
+});
+
+function inputSummary(routes) {
+  return routes.map((route) => `${route.provider}/${route.model}`);
+}
+
+test("档位桥接：选中关键档候选时子代理按档拿到最高强度，不再用 depth 回算", async () => {
+  const lead = makeAgent({ sessionId: "tier-6", origin: undefined });
+  const tierRoutes = [
+    { provider: "cheap", model: "cheap-model", tier: "critical", effort: "max" },
+  ];
+  const runner = {
+    asked: [],
+    participates: () => true,
+    enforces: () => true,
+    async ask(id, input) { this.asked.push({ id, input }); return pickTier(tierRoutes[0], 0.1); },
+  };
+  const { preExecute, created } = mount({ cfg: TIER_CFG, runner, llm: makeLlm() });
+  await preExecute(subagentExec(lead), allow);
+  const child = makeAgent({ sessionId: "tier-6-child", parentSession: "tier-6", provider: "lead-prov", model: "lead-model" });
+  created({ agent: child });
+  assert.equal(child.selected.length, 1);
+  assert.deepEqual(child.selected[0], { provider: "cheap", model: "cheap-model", reasoningEffort: "max" });
+});
+
+test("档位桥接：选中常规档候选时不带 reasoningEffort（跟随模型默认）", async () => {
+  const lead = makeAgent({ sessionId: "tier-7", origin: undefined });
+  const tierRoutes = [
+    { provider: "cheap", model: "cheap-model", tier: "regular" },
+  ];
+  const runner = {
+    asked: [],
+    participates: () => true,
+    enforces: () => true,
+    async ask(id, input) { this.asked.push({ id, input }); return pickTier(tierRoutes[0], 0.9); },
+  };
+  const { preExecute, created } = mount({ cfg: TIER_CFG, runner, llm: makeLlm() });
+  await preExecute(subagentExec(lead), allow);
+  const child = makeAgent({ sessionId: "tier-7-child", parentSession: "tier-7", provider: "lead-prov", model: "lead-model" });
+  created({ agent: child });
+  assert.equal(child.selected.length, 1);
+  assert.equal("reasoningEffort" in child.selected[0], false, "常规档不传强度");
+});

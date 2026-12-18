@@ -47,6 +47,8 @@ This plugin replaces that default. **On each spawn, the decision model picks the
 - **Effort follows the target model's published `efforts`.** If it publishes none, the field is omitted rather than guessed — a guessed id fails the child spawn outright.
 - **Explicit choice wins.** A `provider`/`model` passed in the delegation call, or set with `set_model`, outranks the automatic judgement.
 
+- **Reusing the task tiers (DEC-136, off by default).** Set `spawnModelUseTaskTiers: true` (or flip **Subagent models reuse task tiers** on the Task tiers tab) to let the three task-tier model groups also feed subagent candidates. Each option is labelled with its category (`Critical / demanding — provider/model`, `Routine — …`, `Tool / mechanical — …`) and its reasoning effort is derived per tier rather than from the predicted depth: critical takes the highest effort the model publishes, routine follows the model default, tool prefers `off` / `low`. The host's `subagent/model-selection-policy` still acts as the ceiling — only routes it authorises are offered — and when no tier route is usable the usual host candidates are used unchanged. The switch only affects the automatic path (explicit `provider`/`model` and `set_model` still win) and only takes effect while `pointSpawnModel` is in enforce mode.
+
 ## 3. Task tiers: a model group for each kind of task (effort is fixed per tier)
 
 The decision model also classifies the current task and switches the session to the model group you assigned to that tier. There are three fixed tiers:

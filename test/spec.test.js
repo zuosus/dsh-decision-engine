@@ -581,6 +581,94 @@ test("技能：候选清单里必须有 none 这个出口", () => {
   assert.ok(Object.hasOwn(built.questions.best.criteria, "none"));
 });
 
+// ---------------------------------------------------------------- 子代理模型：档位候选（DEC-136）
+
+const spawnTierRoutes = () => [
+  { provider: "cheap", model: "flash", tier: "tool", effort: "off" },
+  { provider: "strong", model: "pro", tier: "critical", effort: "max" },
+  { provider: "strong", model: "pro", tier: "regular" },
+  { provider: "other", model: "x" },
+];
+
+const spawnTierInput = () => ({
+  task: "调研 dsh 的 subagent 生命周期",
+  description: "research",
+  depth: 1,
+  routes: spawnTierRoutes(),
+  current: { provider: "strong", model: "pro" },
+  recent: "",
+});
+
+const spawnChoice = (route, depth = 2) => ({
+  route: choice(route, 0.9),
+  depth: score(depth, 5),
+});
+
+test("子代理模型：带档位的候选在 criteria 里带档位标签，lead 当前路由仍被标出", () => {
+  const built = POINT_SPECS.spawnModel.build(spawnTierInput());
+  const criteria = built.questions.route.criteria;
+  assert.equal(criteria.r0, "Tool / mechanical — cheap/flash");
+  assert.equal(criteria.r1, "Critical / demanding — strong/pro (the lead's current route)");
+  assert.equal(criteria.r2, "Routine — strong/pro");
+  // 没有档位的回退候选保持原样：不加前缀。
+  assert.equal(criteria.r3, "other/x");
+  // 组合标签也在 state.candidates 里（与 taskTier 同款，供明细回放）。
+  assert.ok(built.state.candidates.includes("Routine — strong/pro"));
+});
+
+test("子代理模型：选中带档位的候选时返回 tier 与档位推导出的 effort，不再返回 depth", () => {
+  const built = POINT_SPECS.spawnModel.build(spawnTierInput());
+  const parsed = POINT_SPECS.spawnModel.parse(spawnChoice("r1"));
+  const action = POINT_SPECS.spawnModel.decide(parsed, CFG, { routes: spawnTierRoutes(), current: { provider: "lead-prov", model: "lead-model" } });
+  assert.equal(action.kind, "switch");
+  assert.equal(action.provider, "strong");
+  assert.equal(action.model, "pro");
+  assert.equal(action.tier, "critical");
+  assert.equal(action.effort, "max");
+  assert.equal("depth" in action, false, "带档位的候选不应再用 depth 推导 effort");
+  assert.match(action.reason, /tier=critical/);
+  assert.ok(action.reason.includes("r1") || action.reason.includes("strong/pro"));
+});
+
+test("子代理模型：常规档没有推导出 effort 时省略该字段，不拿 depth 回算", () => {
+  const parsed = POINT_SPECS.spawnModel.parse(spawnChoice("r2", 4));
+  const action = POINT_SPECS.spawnModel.decide(parsed, CFG, { routes: spawnTierRoutes(), current: { provider: "lead-prov", model: "lead-model" } });
+  assert.equal(action.kind, "switch");
+  assert.equal(action.tier, "regular");
+  assert.equal("effort" in action, false);
+  assert.equal("depth" in action, false);
+});
+
+test("子代理模型：无档位的回退候选保持 depth → effort 的旧协议", () => {
+  const parsed = POINT_SPECS.spawnModel.parse(spawnChoice("r3", 4));
+  const action = POINT_SPECS.spawnModel.decide(parsed, CFG, { routes: spawnTierRoutes(), current: { provider: "lead-prov", model: "lead-model" } });
+  assert.equal(action.kind, "switch");
+  assert.equal(action.provider, "other");
+  assert.equal(action.model, "x");
+  assert.equal(action.depth, 1); // score(4,5) 归一为 4/4 = 1
+  assert.equal("tier" in action, false);
+  assert.equal("effort" in action, false);
+});
+
+test("子代理模型：选中的档位候选就是 lead 当前路由时仍是 keep（不 select）", () => {
+  const parsed = POINT_SPECS.spawnModel.parse(spawnChoice("r1"));
+  const action = POINT_SPECS.spawnModel.decide(parsed, CFG, { routes: spawnTierRoutes(), current: { provider: "strong", model: "pro" } });
+  assert.equal(action.kind, "keep");
+});
+
+test("子代理模型：未知档位名不当作档位候选，回退到原路由标签与 depth 协议", () => {
+  const routes = [{ provider: "cheap", model: "flash", tier: "bogus", effort: "max" }];
+  const built = POINT_SPECS.spawnModel.build({ ...spawnTierInput(), routes, current: { provider: "lead-prov", model: "lead-model" } });
+  assert.equal(built.questions.route.criteria.r0, "cheap/flash");
+  const parsed = POINT_SPECS.spawnModel.parse(spawnChoice("r0", 3));
+  const action = POINT_SPECS.spawnModel.decide(parsed, CFG, { routes, current: { provider: "lead-prov", model: "lead-model" } });
+  assert.equal(action.kind, "switch");
+  assert.equal("tier" in action, false);
+  assert.equal("effort" in action, false);
+  assert.equal(action.depth, 0.75); // score(3,5) 归一为 3/4 = 0.75
+});
+
+// ---------------------------------------------------------------- 证据串
 // ---------------------------------------------------------------- 证据串
 
 test("处置结果都带可核对的 reason", () => {
