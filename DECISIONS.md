@@ -1,6 +1,26 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+## DEC-149 设置页首帧不再用兜底默认值冒充已保存配置：加载中 / 读取失败改为中性占位（2026-12-20）
+
+**背景**：用户报告设置里总显示密钥保存位置在 `.credentials.yaml`，实际用的是插件配置 `config.yml`；选完后者关闭设置再打开又变回 credentials。随后补充：打开设置后约 2 秒显示错误的配置，然后 UI 立即变成正确设置。检查本机 `~/.dsh/plugins/dsh-decision-engine/config.yml`（`keyStorage: config`）、隔离环境下的 `/status` 与 `PUT /config` 往返，服务端读写与回显均正确——问题只在客户端首帧。
+
+**根因**：`DecisionEnginePage` 在 `/status` 返回前（`status === null`）用一份写死的兜底 `view` 照常渲染整张配置表单，其中 `keyStorage: "credentials"`、`enabled: false`、`serverProvider.enabled: false` 等全是默认值。真实状态约 2 秒后到达，草稿切到服务端值，`keyStorage` 从 credentials 跳到 config——看起来就像「选好的 config.yml 被改回了 .credentials.yaml」。旧测试把「状态未加载也渲染完整表单」当作特性钉住，掩盖了这一点。
+
+**修复**：
+
+1. `lib/client-src/39-config-page-render.js`：`status` 为 `null`/`undefined` 时不渲染 tab 栏、配置行与页脚，只保留插件市场链接和中性占位（`data-state="loading"`，`role="status"`，文案「正在读取服务端配置…」）。读取失败（`loading !== true` 且仍无状态）显示 `data-state="error"`、`role="alert"`、「读取配置失败」+ 具体原因 + 「重试」按钮（调用 `refresh()`）；未知错误走兜底文案。状态到达后走原有渲染，不做任何缓存或推断。
+2. `lib/client-src/31-config-page-state.js`：`refresh()` 开始时 `setLoading(true)`、`setMsg(null)`，重试回到读取态；失败原因统一 `Error` 归一。已有 `status` 时再次刷新不会回退到占位（渲染闸门只看 `status` 是否为空）。
+3. `lib/client.config.css`：新增 `.de-cfg__state` / `__state-title` / `__state-text` / `__state-retry` 中性占位样式，只用宿主主题令牌（`--de-text` / `--de-muted` / `--de-border` / `--de-surface`）。
+4. `lib/client-src/02-i18n-config-dictionary.js`：补英文 `读取配置失败 → Failed to load configuration`。
+5. 测试：`test/client-ui.test.js` 把旧的「未加载也渲染完整表单」改为「只显示中性读取提示、不出现密钥保存位置 / 任何可编辑控件」，新增失败态（原因 + 重试 + 不渲染控件）、重试会重新请求 `/status`、状态到达后 `keyStorage: config` 高亮 `config.yml` 三条；两条下拉兜底测试改为「状态到达但缺少清单时」仍回落默认选项。`test/slow-call-ui.test.js` 的渲染夹具改为已加载的最小状态（它测的是慢调用警告，不是未加载态）。
+
+**为什么**：`/status` 回来之前界面不可能知道用户存了什么；拿一份默认值先画出来，等于把「默认」伪装成「已保存」，用户看到的就是一次静默的配置回弹，且可能顺手照着错误状态操作。宁可显示中性的读取提示，也不展示未经服务端确认的配置。
+
+**验证**：先红后绿——新测试在实现前 3 条失败（加载态缺 `data-state=loading`、失败态缺 `data-state=error`），实现后通过；`node scripts/build-client.mjs --check`、`node scripts/verify-wiring.mjs` 通过；全量离线测试 `node --import ./test/support/offline.mjs --test test/` **1435/1435** 通过。
+
+**改动文件**：`lib/client-src/39-config-page-render.js`、`lib/client-src/31-config-page-state.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client.config.css`、`lib/client.js`（重建）、`test/client-ui.test.js`、`test/slow-call-ui.test.js`、`DECISIONS.md`。
+
 ## DEC-148 修复热替换报 loaded without registering：分片 43/44 被排到插件注册分片之后（2026-12-18）
 
 **背景**：用户报告 DSH Desktop 重启后首次正常，但修改插件后页面报

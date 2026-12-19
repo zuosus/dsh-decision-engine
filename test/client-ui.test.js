@@ -58,6 +58,7 @@ let loadSeq = 0;
 const SLOTS = {
   status: 0,
   msg: 3,
+  loading: 4,
   decisions: 11,
   stats: 13,
   statsError: 14,
@@ -409,16 +410,66 @@ function withCustomEntry(view) {
 
 // ---------------------------------------------------------------- 用例
 
-test("状态未加载时也渲染出完整表单（不空白）", async () => {
-  const { text, tree } = await render(null);
-  for (const label of ["服务提供方", "生效端点", "启用守卫", "真正拦截", "模型", "API Key", "测试端点"]) {
-    assert.ok(text.includes(label), `缺少「${label}」：\n${text.slice(0, 400)}`);
+test("状态未加载时只显示中性读取提示，不渲染伪造的默认配置（DEC-149）", async () => {
+  const { text, tree, controls } = await render(null);
+  // /status 返回前不可能知道用户保存了什么。此前这里画的是兜底表单：
+  // keyStorage 写死 credentials、守卫默认关，页面先错约 2 秒再跳成正确值，
+  // 用户会以为「选了 config.yml 又被改回 .credentials.yaml」。
+  assert.ok(text.includes("正在读取服务端配置…"), `应显示读取提示，实际：\n${text.slice(0, 400)}`);
+  assert.ok(text.includes("插件市场"), "读取期间页面仍应有插件市场入口，而不是空白");
+  const state = findNode(tree, (node) => node.props?.["data-state"] === "loading");
+  assert.ok(state !== undefined, "应有 data-state=loading 的加载占位");
+  assert.equal(state.props.role, "status", "加载占位应通过 status 角色播报");
+  for (const label of ["密钥保存位置", ".credentials.yaml", "插件配置 config.yml", "服务提供方", "API Key", "匿名统计"]) {
+    assert.equal(text.includes(label), false, `读取期间不应显示「${label}」：不能拿默认值冒充已保存的配置`);
   }
-  // 兜底状态不得自带服务商地址：地址只能来自服务端下发的预设
-  assert.equal(text.includes("systemone.dev"), false, "兜底状态硬编码了服务商地址");
-  // 自动保存：没有「保存」按钮，只有状态提示。
-  assert.ok(text.includes("改动即保存"), "缺少自动保存的状态提示");
-  assert.equal(hasButtonLabeled(tree, "保存"), false, "不该再有独立的「保存」按钮");
+  assert.equal(controls.length, 0, "读取期间不应渲染任何可编辑的配置控件");
+  assert.equal(findNode(tree, (node) => node.props?.["data-field"] !== undefined), null, "读取期间不应出现配置行");
+  assert.equal(hasButtonLabeled(tree, "保存"), false, "不该有独立的「保存」按钮");
+});
+
+test("读取配置失败时显示原因与重试，不拿默认值冒充配置（DEC-149）", async () => {
+  const { text, tree, controls } = await render(null, {
+    slots: { [SLOTS.loading]: false, [SLOTS.msg]: { ok: false, text: "HTTP 500" } },
+  });
+  const state = findNode(tree, (node) => node.props?.["data-state"] === "error");
+  assert.ok(state !== undefined, "应有 data-state=error 的失败占位");
+  assert.equal(state.props.role, "alert", "读取失败应通过 alert 角色播报");
+  assert.ok(text.includes("读取配置失败"), `应显示失败标题，实际：\n${text.slice(0, 400)}`);
+  assert.ok(text.includes("HTTP 500"), "应显示具体原因");
+  for (const label of ["密钥保存位置", ".credentials.yaml", "插件配置 config.yml"]) {
+    assert.equal(text.includes(label), false, `失败态不应显示「${label}」`);
+  }
+  assert.equal(controls.length, 0, "失败态不应渲染可编辑的配置控件");
+  const retry = findNode(state, (node) => node.type === "button");
+  assert.ok(retry !== undefined && collectText(retry).join("").includes("重试"), "失败态应提供重试按钮");
+});
+
+test("失败态点重试会重新请求 /status（DEC-149）", async () => {
+  const { tree } = await render(null, {
+    slots: { [SLOTS.loading]: false, [SLOTS.msg]: { ok: false, text: "HTTP 500" } },
+  });
+  const retry = findNode(tree, (node) => node.type === "button" && collectText(node).join("").includes("重试"));
+  assert.ok(retry !== undefined, "没有重试按钮");
+  const stub = stubFetch();
+  try {
+    retry.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  } finally {
+    stub.restore();
+  }
+  assert.ok(stub.calls.some((item) => item.url.endsWith("/api/decision-engine/status")), "重试应重新拉取 /status");
+});
+
+test("状态到达后密钥保存位置按服务端回显 config.yml（DEC-149）", async () => {
+  const { tree, text } = await render(stateWith({ keyStorage: "config" }));
+  const seg = findNode(connectionRow(tree, "keyStorage"), isStorageSeg);
+  assert.ok(seg !== undefined, "状态到达后应渲染密钥保存位置分段控件");
+  const buttons = storageSegItems(seg);
+  assert.equal(buttons.length, 2);
+  assert.equal(buttons[0].props["aria-pressed"], false, "credentials 不应被高亮");
+  assert.equal(buttons[1].props["aria-pressed"], true, "config.yml 应被高亮");
+  assert.ok(text.includes("存进插件配置 config.yml 的"), "说明应指向 config.yml");
 });
 
 test("面板顶部有插件市场链接（入口放在最上面，不是附注）", async () => {
@@ -1061,10 +1112,12 @@ test("选 always 时提示延迟代价", async () => {
   assert.ok(text.includes("多等"), "选 always 时应提示额外的延迟代价");
 });
 
-test("状态未加载时思考模式下拉仍有兜底选项", async () => {
-  const { controls } = await render(null);
+test("状态缺少 thinkModes 时思考模式下拉仍有兜底选项", async () => {
+  // 兜底选项只在「状态已到达但没带清单」时出现：status 本身未到达时
+  // 页面是中性加载态（DEC-149），不会渲染任何下拉。
+  const { controls } = await render(stateWith({ thinkModes: undefined }));
   const select = controls.find((node) => node.type === "select" && node.props.value === "never");
-  assert.ok(select !== undefined, "status 未返回时思考模式下拉不应消失");
+  assert.ok(select !== undefined, "状态缺清单时思考模式下拉不应消失");
   const options = select.children
     .filter((child) => child !== null && typeof child === "object" && child.type === "option")
     .map((child) => child.props.value);
@@ -1109,12 +1162,13 @@ test("匿名统计的说明文字跟着回显的档位走（不是只看下拉�
   assert.ok(install.includes("仅首次"), `install 档应说明仅首次上报，实际：${install}`);
 });
 
-test("状态未加载时匿名统计下拉仍在，且落到 daily 兜底", async () => {
-  // 兜底值只在「服务端还没回话」时出现，这一条把它钉住：修回显不能把兜底删掉，
-  // 否则 status 失败时这一行会是个空下拉（value 为 undefined）。
-  const { tree } = await render(null);
+test("状态缺少 telemetryLevels 时匿名统计下拉仍在，且落到 daily 兜底", async () => {
+  // 兜底值只在「状态已到达但没带档位清单」时出现：修回显不能把兜底删掉，
+  // 否则这一行会是个空下拉（value 为 undefined）。status 未到达时页面是
+  // 中性加载态（DEC-149），不渲染下拉。
+  const { tree } = await render(stateWith({ telemetryLevels: undefined }));
   const select = findNode(rowByField(tree, "telemetryLevel"), (item) => item.type === "select");
-  assert.ok(select !== undefined, "status 未返回时下拉不应消失");
+  assert.ok(select !== undefined, "状态缺档位清单时下拉不应消失");
   assert.equal(select.props.value, "daily");
 });
 

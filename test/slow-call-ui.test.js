@@ -52,6 +52,52 @@ const slowPayload = (over = {}) => ({
   ...over,
 });
 
+/**
+ * 已加载的最小配置状态：够让配置页通过 DEC-149 的读取闸门并渲染 tab 栏。
+ * 只给渲染必需字段，其余走组件内默认值。
+ */
+function loadedStatus() {
+  return {
+    enabled: true,
+    mode: "shadow",
+    provider: "systemone",
+    providerValid: true,
+    providerCatalog: [],
+    baseUrl: "https://example.test",
+    rawBaseUrl: "https://example.test",
+    customBaseUrl: "",
+    customEndpointStyle: "auto",
+    customModel: "",
+    customHeaders: "",
+    customApiKeyEnv: "",
+    customKeyConfigured: false,
+    model: "自动",
+    rawModel: "",
+    rawModels: {},
+    thinkMode: "never",
+    timeoutMs: 8000,
+    keyConfigured: true,
+    keyStorage: "config",
+    keyStatus: {},
+    stats: { requests: 0, cached: 0 },
+    serverProvider: { enabled: false, status: "idle" },
+    decisionsTabEnabled: true,
+    approvalDetailReadable: true,
+    taskTierTiming: "turn",
+    taskTierTimings: ["turn", "step", "turn-tool"],
+    taskTierCriticalModels: [],
+    taskTierRegularModels: [],
+    taskTierToolModels: [],
+    taskTierInfo: { effortPlan: {}, invalidRoutes: {} },
+    modelCatalog: { available: true, providers: [], models: [], effortOrder: ["off", "low", "medium", "high", "max"] },
+    delegatePreference: "default",
+    delegatePreferences: ["inline", "default", "delegate"],
+    delegateConfidenceFloor: 0.5,
+    delegateParallelFloor: 0.5,
+    backupModel: { enabled: false, ready: false, blocked: "off", uses: 0 },
+  };
+}
+
 /** 最小统计载荷：够渲染汇总与表。 */
 function statsFixture() {
   return {
@@ -86,7 +132,10 @@ async function render(options = {}) {
   const unique = `\n// slow-call-ui-${loadSeq}\n`;
   const dataUrl = `data:text/javascript;base64,${Buffer.from(source + unique, "utf8").toString("base64")}`;
 
-  const slots = { [SLOTS.status]: null, ...(options.slots ?? {}) };
+  // 2026-12-20（DEC-149）：status 为 null 时配置页只画中性读取占位，
+  // 不再渲染 tab 栏与统计内容；本文件的用例测的是「状态已到达」后的
+  // 慢调用警告，所以这里给一份最小的已加载状态。
+  const slots = { [SLOTS.status]: loadedStatus(), ...(options.slots ?? {}) };
   const lang = options.lang ?? "zh";
 
   let stateIndex = 0;

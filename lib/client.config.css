@@ -716,6 +716,31 @@
   gap: 4px 6px;
 }
 
+/* 读取中 / 读取失败占位（DEC-149）：/status 未返回前不画任何配置行，
+ * 否则用户会先看到一份写死默认值（credentials、守卫关闭）的假配置，
+ * 约 2 秒后才跳成真实值——看起来像「选了 config.yml 又被改回凭据文件」。 */
+.de-cfg__state {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
+  margin-top: var(--de-space-2);
+  padding: var(--de-space-3);
+  border: 1px solid var(--de-border);
+  border-radius: var(--de-radius);
+  background: var(--de-surface);
+}
+.de-cfg__state-title {
+  font-size: 13px; font-weight: 600; color: var(--de-text);
+}
+.de-cfg__state-text {
+  font-size: 13px; color: var(--de-muted);
+}
+.de-cfg__state-retry {
+  padding: 5px 12px; font: inherit; font-size: 12px;
+  color: var(--de-text); background: transparent;
+  border: 1px solid var(--de-border); border-radius: var(--de-radius);
+  cursor: pointer;
+}
+.de-cfg__state-retry:hover { border-color: var(--de-accent); }
+
 /* 跨档冷却区块（DEC-130）：放在三档页面之后，只出现一次，避免重复。 */
 .de-settings [data-cooldown-block="true"] {
   margin-top: var(--de-space-2);
