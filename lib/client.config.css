@@ -741,6 +741,27 @@
 }
 .de-cfg__state-retry:hover { border-color: var(--de-accent); }
 
+/* 任务档位模型信息异步加载占位（DEC-150）：读取中 / 失败重试。
+ * 与 /status 的首帧占位同一套表面与边框令牌；只占模型目录那一块，
+ * 其余配置项（判定设置、参与方式、冷却）照常可用。 */
+.de-settings .de-task-tier__state {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  margin-top: var(--de-space-2);
+  padding: var(--de-space-2) var(--de-space-3);
+  border: 1px dashed var(--de-border);
+  border-radius: var(--de-radius);
+  background: var(--de-surface);
+}
+.de-settings .de-task-tier__state-title { font-size: 12px; font-weight: 600; color: var(--de-text); }
+.de-settings .de-task-tier__state-text { font-size: 12px; color: var(--de-muted); line-height: 1.6; }
+.de-settings .de-task-tier__retry {
+  padding: 4px 10px; font: inherit; font-size: 12px;
+  color: var(--de-text); background: transparent;
+  border: 1px solid var(--de-border); border-radius: var(--de-radius);
+  cursor: pointer;
+}
+.de-settings .de-task-tier__retry:hover { border-color: var(--de-accent); }
+
 /* 跨档冷却区块（DEC-130）：放在三档页面之后，只出现一次，避免重复。 */
 .de-settings [data-cooldown-block="true"] {
   margin-top: var(--de-space-2);

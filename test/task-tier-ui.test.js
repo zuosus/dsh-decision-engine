@@ -18,7 +18,7 @@ import { providerCatalog } from "../lib/providers.js";
 
 let loadSeq = 0;
 
-const SLOTS = { status: 0, draftState: 5, tab: 16, decisions: 11, pointsDraft: 12, activeTaskTier: 25 };
+const SLOTS = { status: 0, draftState: 5, tab: 16, decisions: 11, pointsDraft: 12, activeTaskTier: 25, modelInfoStatus: 26 };
 
 function stateWith(over = {}) {
   return {
@@ -1182,6 +1182,95 @@ test("点 segment：调用 setActiveTaskTier 切页，不触发保存或网络�
     assert.equal(page.calls.length, requestCount, "切换展示页只是界面状态，不应发出保存或网络请求");
   } finally {
     page.restore();
+  }
+});
+
+test("模型信息异步加载中：显示读取中占位，不误报没有模型目录，设置区照常可用（DEC-150）", async () => {
+  const page = await render({
+    status: stateWith({
+      modelCatalog: null,
+      taskTierInfo: null,
+      modelInfo: { loading: true, ready: false, generation: 1, error: null },
+    }),
+    slots: { [SLOTS.modelInfoStatus]: { phase: "loading", generation: -1, error: "" } },
+  });
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const text = textOf(section).join(" ");
+    assert.ok(text.includes("正在读取模型目录…"), `应显示读取中占位：${text.slice(0, 200)}`);
+    assert.equal(text.includes("宿主没有可用的模型目录服务"), false, "没读到不等于宿主没有目录服务");
+    assert.equal(text.includes("宿主没有登记任何可用模型"), false);
+    assert.equal(findAll(section, (node) => node.props?.["data-route"] !== undefined).length, 0, "读取中不渲染模型按钮");
+    // 其余配置项不等模型目录：判定设置与分档控件已经可用。
+    assert.ok(text.includes("判定设置") || text.includes("参与方式"), "判定设置应已渲染");
+    assert.ok(findAll(section, (node) => node.props?.["data-tier-tab"] !== undefined).length >= 3, "三档切换控件应已渲染");
+    // 已选路由的数量仍来自 /status 的轻量配置字段，不依赖模型目录。
+    assert.ok(text.includes("已选 1 个模型"));
+  } finally {
+    page.restore();
+  }
+});
+
+test("模型信息读取失败：显示原因与重试，点击重试重新请求 /model-info（DEC-150）", async () => {
+  const page = await render({
+    status: stateWith({
+      modelCatalog: null,
+      taskTierInfo: null,
+      modelInfo: { loading: true, ready: false, generation: 1, error: null },
+    }),
+    slots: { [SLOTS.modelInfoStatus]: { phase: "error", generation: -1, error: "宿主 llm 服务超时" } },
+  });
+  try {
+    const section = sectionOf(page.tree, "taskTier");
+    const state = findAll(section, (node) => node.props?.["data-state"] === "error")[0];
+    assert.ok(state !== undefined, "应渲染失败占位");
+    assert.ok(textOf(state).join(" ").includes("读取模型目录失败"));
+    assert.ok(textOf(state).join(" ").includes("宿主 llm 服务超时"), "应显示失败原因");
+    const retry = findAll(state, (node) => node.type === "button")[0];
+    assert.ok(retry !== undefined, "应有重试按钮");
+    const before = page.calls.filter((call) => call.url.endsWith("/model-info")).length;
+    retry.props.onClick();
+    await settle();
+    const after = page.calls.filter((call) => call.url.endsWith("/model-info")).length;
+    assert.equal(after, before + 1, "点重试应重新请求 /model-info");
+  } finally {
+    page.restore();
+  }
+});
+
+test("英文界面：模型目录读取中与失败文案也翻译（DEC-150）", async () => {
+  const loading = await render({
+    status: stateWith({
+      modelCatalog: null,
+      taskTierInfo: null,
+      modelInfo: { loading: true, ready: false, generation: 1, error: null },
+    }),
+    slots: { [SLOTS.modelInfoStatus]: { phase: "loading", generation: -1, error: "" } },
+    locale: "en",
+  });
+  try {
+    const text = textOf(sectionOf(loading.tree, "taskTier")).join(" ");
+    assert.ok(text.includes("Loading the model catalogue…"), `应显示英文读取中：${text.slice(0, 200)}`);
+  } finally {
+    loading.restore();
+  }
+  const failed = await render({
+    status: stateWith({
+      modelCatalog: null,
+      taskTierInfo: null,
+      modelInfo: { loading: true, ready: false, generation: 1, error: null },
+    }),
+    slots: { [SLOTS.modelInfoStatus]: { phase: "error", generation: -1, error: "host llm timed out" } },
+    locale: "en",
+  });
+  try {
+    const section = sectionOf(failed.tree, "taskTier");
+    const state = findAll(section, (node) => node.props?.["data-state"] === "error")[0];
+    const text = textOf(state).join(" ");
+    assert.ok(text.includes("Failed to load the model catalogue"));
+    assert.equal(/[一-鿿]/.test(text), false, `英文失败占位不应残留中文：${text}`);
+  } finally {
+    failed.restore();
   }
 });
 

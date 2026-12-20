@@ -1,6 +1,27 @@
 # DECISIONS.md — 设计决策日志
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
+
+## DEC-150 配置页模型信息改为异步加载 + 内存缓存：/status 不再等待宿主模型解析（2026-12-20）
+
+**背景**：DEC-149 让设置页首帧不再拿兜底默认值冒充已保存配置，但用户仍要等约 2 秒才看到完整表单。排查确认等待来自 `/status`：它在返回前依次 `await` 了 `inspectTaskTierGroups`（三档模型组逐条 `resolveModelInfo`，跨档不去重）和 `modelCatalogReader.get()`（每个 provider × model 一次 `resolveModelInfo`）。宿主 adapter 解析模型可能涉及连接/凭据，几十次串行调用把整个配置页首屏拖住数秒；模型目录本身已有 60s TTL，但档位自检每次 `/status` 都重算。
+
+**决定**：把「模型信息」（宿主模型目录 + 任务档位自检）从 `/status` 的同步路径挪走，改为 **async loading + 内存缓存**；配置、密钥保存位置、守卫、决策点等轻量字段照旧随 `/status` 立即下发，其余配置项立即渲染。
+
+**实现**：
+
+1. 新增 `lib/model-info-cache.js`：`createModelInfoCache({ load, fingerprint, now, ttlMs })`，返回 `peek / isFresh / ensure / get / refresh / invalidate / generation / error`。`ensure()` 不阻塞（新鲜就直接返回，否则同步发起一次后台 `load`）；同一指纹同代数的并发读取共享一次加载；加载失败不写快照、下次可重试；`invalidate()` 使代数 +1，进行中的旧读取结果不再被采用。默认 TTL 60s。
+2. `lib/index.js`：`modelInfoFingerprint()` 由三档模型组路由、隐藏清单、冷却表（provider/model/until）与宿主 provider 清单组成；指纹变了旧快照立即作废，不让旧自检冒充新配置的结果。`modelInfoView()` 同步返回 `{ modelCatalog, taskTierInfo, modelInfo: { loading, ready, generation, error } }`，未就绪时前两者为 `null`（不再拿空目录/空自检兜底）。`/status` 不再 await 宿主模型解析；新增 `GET /api/decision-engine/model-info`，新鲜直接返回，否则等待共享的那一次后台刷新，失败返回 500 与原因。`PUT /config` 保存后立即返回（响应里 `modelInfo.loading=true`），`POST /effort-probe` / `effort-declare` 成功后 `invalidate()` + 后台强制重读，`POST /model-cooldown-clear` 由冷却表指纹变化触发后台重读。
+3. `lib/adapters/task-tier.js`：`inspectTaskTierGroups` 按路由（provider/model）去重解析，三档共用的模型只问宿主一次；先把去重后的路由一次性发起解析，再按档位顺序组装结果；解析失败缓存为 `undefined`，不在别的档位重复打宿主。
+4. 客户端 `31-config-page-state.js`：新增 `modelInfoStatus`（`{ phase: idle|loading|ready|error, generation, error }`，追加在所有既有 `useState` 末尾，槽位 26）与 `loadModelInfo`；`refresh()` 只在从未拿到过状态时置 `loading`；`/status` 返回 `modelInfo.loading=true` 时异步拉 `/model-info`，只合并 `modelCatalog / taskTierInfo / modelInfo`，代数比手上状态旧的响应直接丢弃；卸载后不再 setState。`32-config-page-save.js` 的 `applyServerState()` 复用同一 `syncModelInfo()`。
+5. 客户端 `39/40/42` 分片：任务档位页在模型目录未到达时显示「正在读取模型目录…」占位（`data-state=loading`），失败显示「读取模型目录失败」+ 原因 + 「重试」（`data-state=error`），只有服务端明确 `available:false` 才显示「宿主没有可用的模型目录服务」；读取中不渲染模型按钮与探测/回流按钮，已选数量仍来自 `/status` 的轻量字段；判定设置、分档切换、冷却区块不等目录。`02-i18n-config-dictionary.js` 补英文三条；`lib/client.config.css` 补 `.de-task-tier__state` 样式；`lib/client.js` 重建。
+6. 测试：新增 `test/model-info-async.test.js`（缓存单元 + 真实 `apply()` 路由：慢宿主下 `/status` 毫秒级返回、`/model-info` 取回、TTL 内不重复读宿主、保存后旧快照作废并复用目录缓存、冷却表变化失效与并发去重、无 llm 宿主、跨档去重解析）。`test/task-tier-route.test.js` 把原先断言「`/status` / 保存响应里同步带目录与自检」的用例改为异步契约（先 `loading`，再经 `/model-info` 取回）。`test/task-tier-ui.test.js` 新增读取中占位、失败原因 + 重试、英文文案三条。
+
+**为什么**：首屏该展示的是「已保存的配置」，它只依赖磁盘配置与轻量状态；模型目录与档位自检依赖宿主逐个解析模型，是可选增强信息。把两者拆开后，打开设置立即看到真实配置，任务档位页只在自己的模型区显示读取态；缓存避免每次打开都重新问宿主，指纹失效保证保存/隐藏/冷却变化后不会展示过期自检。
+
+**验证**：先红后绿——缓存/路由测试实现前 5 条失败，实现后通过；`node scripts/build-client.mjs --check`、`node scripts/verify-wiring.mjs` 通过；全量离线测试 `node --import ./test/support/offline.mjs --test test/` **1445/1445** 通过；另用真实 React 19 + ReactDOM `createRoot` 在 jsdom 中挂载 `lib/client.js` 复核（非迷你假运行时）：首帧配置页已渲染且显示 `config.yml`、`/model-info` 异步发起、任务档位页先显示读取中占位且判定设置可用、目录到达后出现已选模型按钮且不重复拉 `/status`、失败显示原因与重试且重试成功后恢复，18/18 断言通过。
+
+**改动文件**：`lib/model-info-cache.js`（新增）、`lib/index.js`、`lib/adapters/task-tier.js`、`lib/client-src/31-config-page-state.js`、`lib/client-src/32-config-page-save.js`、`lib/client-src/39-config-page-render.js`、`lib/client-src/40-config-page-task-tier.js`、`lib/client-src/42-config-page-effort-actions.js`、`lib/client-src/02-i18n-config-dictionary.js`、`lib/client.config.css`、`lib/client.js`（重建）、`test/model-info-async.test.js`（新增）、`test/task-tier-route.test.js`、`test/task-tier-ui.test.js`、`DECISIONS.md`。
 ## DEC-149 设置页首帧不再用兜底默认值冒充已保存配置：加载中 / 读取失败改为中性占位（2026-12-20）
 
 **背景**：用户报告设置里总显示密钥保存位置在 `.credentials.yaml`，实际用的是插件配置 `config.yml`；选完后者关闭设置再打开又变回 credentials。随后补充：打开设置后约 2 秒显示错误的配置，然后 UI 立即变成正确设置。检查本机 `~/.dsh/plugins/dsh-decision-engine/config.yml`（`keyStorage: config`）、隔离环境下的 `/status` 与 `PUT /config` 往返，服务端读写与回显均正确——问题只在客户端首帧。

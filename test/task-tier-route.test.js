@@ -171,10 +171,15 @@ function makeHostLlm() {
   };
 }
 
-test("GET /status 下发宿主模型目录：全部 provider 的模型、思考强度与排序", async () => {
+test("GET /model-info 下发宿主模型目录：全部 provider 的模型、思考强度与排序（DEC-150 异步）", async () => {
   const env = setup({ llm: makeHostLlm() });
   try {
-    const status = await env.get("/status");
+    // DEC-150：目录不再随 /status 同步下发；首帧只有 modelInfo.loading=true，
+    // 模型目录由独立异步端点 /model-info 返回并进入内存缓存。
+    const initial = await env.get("/status");
+    assert.equal(initial.data.modelInfo.loading, true);
+    assert.equal(initial.data.modelCatalog, null);
+    const status = await env.get("/model-info");
     const catalog = status.data.modelCatalog;
     assert.equal(catalog.available, true, "宿主有 llm 服务时目录应可用");
     assert.deepEqual(catalog.providers.map((item) => item.id), ["strong", "mid", "cheap"]);
@@ -191,33 +196,42 @@ test("GET /status 下发宿主模型目录：全部 provider 的模型、思考�
   }
 });
 
-test("没有 llm 服务的宿主：/status 仍成功，modelCatalog.available=false、models 为空", async () => {
+test("没有 llm 服务的宿主：/status 仍成功，/model-info 的 modelCatalog.available=false、models 为空", async () => {
   const env = setup();
   try {
     const status = await env.get("/status");
     assert.equal(status.status, 200);
-    assert.equal(status.data.modelCatalog.available, false);
-    assert.deepEqual(status.data.modelCatalog.models, []);
+    const info = await env.get("/model-info");
+    assert.equal(info.status, 200);
+    assert.equal(info.data.modelCatalog.available, false);
+    assert.deepEqual(info.data.modelCatalog.models, []);
   } finally {
     env.restore();
   }
 });
 
-test("PUT /config 保存任务档位后响应里带上最新的模型目录与自检信息", async () => {
+test("PUT /config 保存任务档位立即返回，最新的模型目录与自检信息经 /model-info 异步取回", async () => {
   const env = setup({ llm: makeHostLlm() });
   try {
     const saved = await env.put("/config", {
       taskTierCriticalModels: ["strong/pro"],
     });
     assert.equal(saved.status, 200, JSON.stringify(saved.data));
-    assert.equal(saved.data.modelCatalog.available, true);
-    assert.equal(saved.data.modelCatalog.models.length, 3);
-    assert.deepEqual(saved.data.taskTierInfo.effortPlan.critical, {
+    // DEC-150：保存响应不等待宿主解析，只告诉前端「模型信息还在读」。
+    assert.equal(saved.data.modelInfo.loading, true);
+    assert.equal(saved.data.modelCatalog, null);
+    assert.equal(saved.data.taskTierInfo, null);
+    const info = await env.get("/model-info");
+    assert.equal(info.status, 200, JSON.stringify(info.data));
+    assert.equal(info.data.modelInfo.loading, false);
+    assert.equal(info.data.modelCatalog.available, true);
+    assert.equal(info.data.modelCatalog.models.length, 3);
+    assert.deepEqual(info.data.taskTierInfo.effortPlan.critical, {
       mode: "highest",
       offered: ["high", "max"],
       routes: [{ route: "strong/pro", effort: "max", defaultEffort: null, published: true }],
     });
-    assert.deepEqual(saved.data.taskTierInfo.invalidRoutes.critical, []);
+    assert.deepEqual(info.data.taskTierInfo.invalidRoutes.critical, []);
   } finally {
     env.restore();
   }
@@ -243,7 +257,7 @@ test("PUT /config 接受 taskTierConfidenceFloor 并回显；越界与非法类�
   }
 });
 
-test("隐藏模型：/status 的 modelCatalog 带 hidden 标记，自检把它列为 hidden 原因", async () => {
+test("隐藏模型：/model-info 的 modelCatalog 带 hidden 标记，自检把它列为 hidden 原因", async () => {
   const home = mkdtempSync(join(tmpdir(), "dsh-tasktier-hidden-"));
   process.env.DSH_HOME = home;
   mkdirSync(join(home, "dsh-model-flatmap"), { recursive: true });
@@ -269,7 +283,11 @@ test("隐藏模型：/status 的 modelCatalog 带 hidden 标记，自检把它�
       async text() { return JSON.stringify({ taskTierCriticalModels: ["strong/pro", "mid/std"] }); },
     });
     assert.equal(put.status, 200);
-    const data = await put.json();
+    const saved = await put.json();
+    assert.equal(saved.modelInfo.loading, true, "模型组变了，异步重读");
+    const res = await routes["/api/decision-engine/model-info"].fetch({ method: "GET" });
+    assert.equal(res.status, 200);
+    const data = await res.json();
     const pro = data.modelCatalog.models.find((item) => item.route === "strong/pro");
     assert.equal(pro.hidden, true);
     const std = data.modelCatalog.models.find((item) => item.route === "mid/std");
@@ -369,12 +387,12 @@ test("/status 下发 modelCooldown：带路由、剩余毫秒与诊断字段（D
   }
 });
 
-test("/status：冷却中的路由在 taskTierInfo.invalidRoutes 里报 cooldown（DEC-129）", async () => {
+test("/model-info：冷却中的路由在 taskTierInfo.invalidRoutes 里报 cooldown（DEC-129）", async () => {
   const env = setup({ llm: makeHostLlm() });
   try {
     await env.put("/config", { taskTierCriticalModels: ["cheap/flash"], taskTierRegularModels: [], taskTierToolModels: [] });
     seedCooldown(env.home, [{ provider: "cheap", model: "flash", at: Date.now(), until: Date.now() + 60_000, hits: 1 }]);
-    const status = await env.get("/status");
+    const status = await env.get("/model-info");
     const invalid = status.data.taskTierInfo?.invalidRoutes?.critical ?? [];
     const hit = invalid.find((item) => item.route === "cheap/flash");
     assert.ok(hit !== undefined, `应报 cooldown：${JSON.stringify(invalid)}`);
