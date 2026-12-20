@@ -20,3 +20,4 @@ node_modules
 
 # npm 凭据：含 auth token，绝不入库
 .npmrc
+.patchloom/

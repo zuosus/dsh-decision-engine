@@ -13,13 +13,6 @@ A judgement layer for DeepSeek Harness: it takes "should this happen, is it wort
 - **DeepSeek Harness 0.3.0 or newer** (`engines.dsh`: `>=0.3.0-0 <0.4.0`). Task tiers switch the session through `agent.model.select()`, which only exists from 0.3 on.
 - Node.js 20.3 or newer.
 
-## Upgrading to 3.0.0
-
-3.0.0 has two breaking changes:
-
-1. **The old "model routing" point is gone.** `pointRoute`, `routeCheapProvider`, `routeCheapModel`, `routeMax*` and `routeRiskFloor` are no longer read. Pick a model group for each of the three tiers on the **Task tiers** tab. Everything else carries over unchanged.
-2. **The host requirement is now DSH 0.3**, because task tiers depend on `agent.model.select()`. 0.2 hosts are refused at install time via `engines.dsh`.
-
 ## 1. A cheap decision model replaces LLM self-judgement
 
 The main model spends its most expensive tokens on cheap judgements: may this tool call proceed, is this step worth the strong model, should context be compacted now. The decision model reads a trimmed state and returns a structured verdict — allow, escalate, reroute to a cheaper model, or skip — at a fraction of the cost. Tool authorization is the clearest case: it replaces auto-review, which resends the whole session history to the main model on every tool call (~60k tokens each time).
